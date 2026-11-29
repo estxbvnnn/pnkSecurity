@@ -40,9 +40,10 @@ pipeline {
       post {
         // Se conservan los resultados de las pruebas como evidencia (pauta
         // de la 4ta entrega), pasen o fallen -- "post always" corre igual
-        // aunque "npm test" haya fallado el build.
+        // aunque "npm test" haya fallado el build. Sin el paso "junit"
+        // (requiere el plugin JUnit, no instalado en este Jenkins) -- el
+        // XML archivado como artefacto ya sirve como evidencia descargable.
         always {
-          junit testResults: 'test-results/junit.xml', allowEmptyResults: true
           archiveArtifacts artifacts: 'test-results/junit.xml', allowEmptyArchive: true
         }
       }
