@@ -9,4 +9,10 @@ module.exports = {
   globalSetup: "<rootDir>/tests/globalSetup.ts",
   testTimeout: 15000,
   verbose: true,
+  // Reporte en formato JUnit (ademas de la consola), para que Jenkins lo
+  // archive como evidencia de las pruebas (pauta de la 4ta entrega).
+  reporters: [
+    "default",
+    ["jest-junit", { outputDirectory: "test-results", outputName: "junit.xml" }],
+  ],
 };

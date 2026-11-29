@@ -8,3 +8,4 @@ src/public/js/dist/
 *.log
 npm-debug.log*
 .DS_Store
+test-results/

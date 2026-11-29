@@ -48,6 +48,7 @@
     "@types/supertest": "7.2.1",
     "@vitejs/plugin-react": "4.3.4",
     "jest": "30.5.2",
+    "jest-junit": "17.0.0",
     "supertest": "7.3.2",
     "sweetalert2": "11.26.25",
     "ts-jest": "29.4.15",

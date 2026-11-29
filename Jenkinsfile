@@ -37,6 +37,15 @@ pipeline {
       steps {
         sh 'npm test'
       }
+      post {
+        // Se conservan los resultados de las pruebas como evidencia (pauta
+        // de la 4ta entrega), pasen o fallen -- "post always" corre igual
+        // aunque "npm test" haya fallado el build.
+        always {
+          junit testResults: 'test-results/junit.xml', allowEmptyResults: true
+          archiveArtifacts artifacts: 'test-results/junit.xml', allowEmptyArchive: true
+        }
+      }
     }
 
     stage('Seguridad: npm audit (filtro principal)') {
