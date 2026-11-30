@@ -112,16 +112,14 @@ pipeline {
       // aws-session-token (credenciales temporales del Learner Lab --
       // hay que refrescarlas cuando vencen), rds-db-host, rds-db-password
       // y carta-session-secret.
-      environment {
-        DB_HOST = credentials('rds-db-host')
-        DB_PASSWORD = credentials('rds-db-password')
-        SESSION_SECRET = credentials('carta-session-secret')
-      }
       steps {
         withCredentials([
           string(credentialsId: 'aws-access-key-id', variable: 'AWS_ACCESS_KEY_ID'),
           string(credentialsId: 'aws-secret-access-key', variable: 'AWS_SECRET_ACCESS_KEY'),
           string(credentialsId: 'aws-session-token', variable: 'AWS_SESSION_TOKEN'),
+          string(credentialsId: 'rds-db-host', variable: 'DB_HOST'),
+          string(credentialsId: 'rds-db-password', variable: 'DB_PASSWORD'),
+          string(credentialsId: 'carta-session-secret', variable: 'SESSION_SECRET'),
         ]) {
           sh '''
             chmod +x scripts/deploy.sh
