@@ -31,6 +31,30 @@ describe("API pública (carta)", () => {
     expect(res.body.ok).toBe(false);
   });
 
+  // ASVS 1.2.4 / 5.3.4 — consultas parametrizadas: un payload clásico de
+  // SQL injection en el slug debe tratarse como un literal de texto (la
+  // query usa "WHERE r.slug = $1", ver src/models/restauranteModel.ts), no
+  // como parte de la sentencia SQL. Si no fuera parametrizada, un payload
+  // como este podría devolver el primer restaurante (o todos) en vez de
+  // un 404, o directamente tirar un error de sintaxis SQL.
+  it("un slug con un payload de SQL injection se trata como texto literal (consulta parametrizada)", async () => {
+    const payloads = ["' OR '1'='1", "x'; DROP TABLE restaurantes; --", "' UNION SELECT NULL,NULL,NULL,NULL--"];
+
+    for (const payload of payloads) {
+      const res = await request(app).get(`/api/restaurantes/${encodeURIComponent(payload)}`);
+      // Ningún payload debe coincidir con un slug real: siempre 404, nunca
+      // un 500 (error de sintaxis SQL) ni un 200 con datos de otro restaurante.
+      expect(res.status).toBe(404);
+      expect(res.body.ok).toBe(false);
+    }
+
+    // La tabla sigue intacta y la API pública responde con normalidad
+    // después de los intentos (el "DROP TABLE" no tuvo ningún efecto).
+    const res = await request(app).get("/api/restaurantes");
+    expect(res.status).toBe(200);
+    expect(res.body.restaurantes.map((r: { nombre: string }) => r.nombre)).toContain("Afríca Restobar");
+  });
+
   it("GET /health responde ok e informa la versión desplegada (usado por el healthcheck de Docker/balanceador)", async () => {
     const res = await request(app).get("/health");
     expect(res.status).toBe(200);
