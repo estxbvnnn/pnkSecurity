@@ -11,7 +11,6 @@ pipeline {
 
   environment {
     DEPENDENCY_CHECK_HOME = '/opt/dependency-check-13.0.0'
-    PROD_HOST = '52.0.165.26'
   }
 
   stages {
@@ -99,47 +98,35 @@ pipeline {
       // en la definición del Job, ver create-job.groovy) — no es un job
       // Multibranch, así que no existe BRANCH_NAME para filtrar por "when".
       //
-      // Producción ya no es una sola instancia fija: vive detrás de un
-      // Load Balancer + Auto Scaling Group (ver scripts/aws/), y cada
-      // instancia nueva se autoconfigura sola al arrancar (clona la rama y
-      // levanta el contenedor via el user-data del Launch Template) -- no
-      // hace falta que Jenkins le empuje el codigo por SSH.
+      // Producción vive detrás de un Load Balancer + Auto Scaling Group
+      // (ver scripts/aws/). Jenkins invoca scripts/deploy.sh (el script
+      // versionado que pide la pauta de la 4ta entrega), pasándole el
+      // ambiente y la versión (el commit que se está construyendo). El
+      // script reemplaza las instancias del ASG una por una, verificando
+      // la salud y la versión real de cada una antes de seguir con la
+      // siguiente, y devuelve un código de error si algo falla -- eso hace
+      // fallar esta etapa (y el pipeline entero), no solo quedar en amarillo.
       //
-      // PROD_HOST sigue existiendo solo como instancia "legacy" opcional
-      // (si existe, se actualiza de paso); si no existe o no responde
-      // (puede estar apagada/eliminada, ej. en un Learner Lab de AWS
-      // Academy que se reinicia), este paso queda en amarillo (unstable)
-      // en vez de hacer fallar todo el pipeline -- el despliegue real a
-      // las instancias del Auto Scaling Group se hace reemplazandolas con
-      // scripts/aws/runbook.sh (ver docs/infraestructura-load-balancer-auto-scaling.md).
+      // Requiere que existan en Jenkins (Manage Jenkins → Credentials) los
+      // "Secret text": aws-access-key-id, aws-secret-access-key,
+      // aws-session-token (credenciales temporales del Learner Lab --
+      // hay que refrescarlas cuando vencen), rds-db-host, rds-db-password
+      // y carta-session-secret.
+      environment {
+        DB_HOST = credentials('rds-db-host')
+        DB_PASSWORD = credentials('rds-db-password')
+        SESSION_SECRET = credentials('carta-session-secret')
+      }
       steps {
-        script {
-          def resultado = 1
-          sshagent(credentials: ['prod-server-ssh']) {
-            resultado = sh(
-              returnStatus: true,
-              script: '''
-                timeout 30 ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 ec2-user@${PROD_HOST} '
-                  set -e
-                  cd ~/carta-digital-node
-                  git fetch origin carta-digital-nodejs
-                  git reset --hard origin/carta-digital-nodejs
-                  sudo docker compose build app-prod
-                  sudo docker compose up -d app-prod
-                  sleep 10
-                  sudo docker compose ps app-prod
-                  curl -sf http://127.0.0.1/health
-                '
-              '''
-            )
-          }
-          if (resultado != 0) {
-            echo "PROD_HOST (${env.PROD_HOST}) no respondio -- no es un error del pipeline en si. " +
-                 "El despliegue real a las instancias del Auto Scaling Group se hace reemplazandolas " +
-                 "con scripts/aws/runbook.sh reemplazar-instancias (o terminate-instance-in-auto-scaling-group " +
-                 "si StartInstanceRefresh esta bloqueado por las politicas del lab)."
-            unstable("PROD_HOST no disponible -- ver scripts/aws/runbook.sh para desplegar al Auto Scaling Group")
-          }
+        withCredentials([
+          string(credentialsId: 'aws-access-key-id', variable: 'AWS_ACCESS_KEY_ID'),
+          string(credentialsId: 'aws-secret-access-key', variable: 'AWS_SECRET_ACCESS_KEY'),
+          string(credentialsId: 'aws-session-token', variable: 'AWS_SESSION_TOKEN'),
+        ]) {
+          sh '''
+            chmod +x scripts/deploy.sh
+            ./scripts/deploy.sh produccion "$GIT_COMMIT"
+          '''
         }
       }
     }
@@ -147,7 +134,7 @@ pipeline {
 
   post {
     success {
-      echo "Pipeline OK — desplegado a Producción (http://${PROD_HOST}/)."
+      echo "Pipeline OK — versión ${env.GIT_COMMIT} desplegada y verificada en Producción."
     }
     unstable {
       echo "Pipeline con advertencias (ver OWASP Dependency-Check) — se desplegó igual porque el filtro obligatorio (npm audit) pasó."
