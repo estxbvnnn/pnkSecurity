@@ -25,8 +25,13 @@ export function createApp(): Express {
   // Assets de la SPA de React (JS/CSS con hash, ver frontend/vite.config.ts).
   app.use(express.static(path.join(__dirname, "public-spa")));
 
-  // Usado por Docker/Jenkins para verificar que la app está viva.
-  app.get("/health", (_req, res) => res.status(200).json({ ok: true }));
+  // Usado por Docker/Jenkins/el balanceador para verificar que la app está
+  // viva. "version" la fija scripts/deploy.sh (APP_VERSION) al desplegar --
+  // permite demostrar que version llego a cada instancia sin tener que
+  // entrar por SSH a revisarla.
+  app.get("/health", (_req, res) =>
+    res.status(200).json({ ok: true, version: process.env.APP_VERSION ?? "desconocida" })
+  );
 
   app.use("/admin", adminRouter);
   app.use("/api", router);

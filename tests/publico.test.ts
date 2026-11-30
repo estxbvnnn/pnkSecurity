@@ -31,10 +31,11 @@ describe("API pública (carta)", () => {
     expect(res.body.ok).toBe(false);
   });
 
-  it("GET /health responde ok (usado por el healthcheck de Docker)", async () => {
+  it("GET /health responde ok e informa la versión desplegada (usado por el healthcheck de Docker/balanceador)", async () => {
     const res = await request(app).get("/health");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true });
+    expect(res.body.ok).toBe(true);
+    expect(typeof res.body.version).toBe("string");
   });
 
   // ASVS 16.5.1 — manejo de errores: un fallo de acceso a datos debe
