@@ -35,7 +35,52 @@ Después de correr `setup-load-balancer-asg.sh`:
    `carta-digital-security` → Edit code → Deploy) — paso manual, no hay
    forma de automatizarlo desde acá.
 
-## Operación del día a día
+## Desplegar una nueva versión (`deploy.sh`)
+
+Este es el mecanismo real que usa el pipeline de Jenkins (etapa
+"Despliegue a Producción" del `Jenkinsfile`) — no hace falta correrlo a
+mano salvo para probar algo puntual o para un rollback:
+
+```bash
+export DB_HOST="<endpoint-rds>"               # mismo endpoint de siempre
+export DB_PASSWORD="<contraseña de carta_app>"
+export SESSION_SECRET="<SESSION_SECRET real>"
+./deploy.sh produccion <rama-tag-o-commit>     # ej. carta-digital-nodejs, o un SHA como b3c80df
+```
+
+Qué hace: publica una nueva versión de la Launch Template (apuntando al
+`<rama-tag-o-commit>` pedido), y reemplaza las instancias del Auto
+Scaling Group **una por una** — nunca todas juntas —, esperando que
+cada instancia nueva quede `healthy` en el Load Balancer y confirmando
+por SSH que su `/health` informa la versión correcta antes de seguir
+con la siguiente. Si algo falla, el script termina con código distinto
+de cero (y en Jenkins, el pipeline queda en rojo).
+
+### Rollback de un despliegue
+
+No existe un comando "deshacer" aparte: un rollback es simplemente
+volver a desplegar una versión anterior conocida-buena con el mismo
+script, pasándole el commit (o tag) al que se quiere volver:
+
+```bash
+./deploy.sh produccion <commit-sha-anterior-bueno>
+```
+
+El mismo mecanismo de reemplazo gradual aplica igual — nunca deja el
+servicio sin instancias sanas mientras vuelve a la versión anterior.
+
+### Evidencia real de este mecanismo (demo de bloqueo y corrección)
+
+`docs/evidencia/bloqueo-y-correccion.md` documenta, con los builds reales
+de Jenkins, que el pipeline **bloquea** un despliegue que incumple el
+filtro de seguridad (`npm audit`) sin tocar Producción (build `#45`,
+commit `9ec1f67`), y que **despliega automáticamente** una vez corregido
+(build `#48`, commit `b3c80df`), verificando la versión real en cada
+instancia del Auto Scaling Group.
+
+## Operación del día a día (`runbook.sh`)
+
+Para lo que no es un despliegue de código (estado, reinicios, logs):
 
 ```bash
 ./runbook.sh estado                 # ¿está todo sano?
