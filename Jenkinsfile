@@ -113,19 +113,20 @@ pipeline {
       // hay que refrescarlas cuando vencen), rds-db-host, rds-db-password
       // y carta-session-secret.
       steps {
-        withCredentials([
-          string(credentialsId: 'aws-access-key-id', variable: 'AWS_ACCESS_KEY_ID'),
-          string(credentialsId: 'aws-secret-access-key', variable: 'AWS_SECRET_ACCESS_KEY'),
-          string(credentialsId: 'aws-session-token', variable: 'AWS_SESSION_TOKEN'),
-          string(credentialsId: 'rds-db-host', variable: 'DB_HOST'),
-          string(credentialsId: 'rds-db-password', variable: 'DB_PASSWORD'),
-          string(credentialsId: 'carta-session-secret', variable: 'SESSION_SECRET'),
-        ]) {
-          sh '''
-            echo "DIAGNOSTICO (se saca despues): largo DB_HOST=${#DB_HOST} DB_PASSWORD=${#DB_PASSWORD} SESSION_SECRET=${#SESSION_SECRET}"
-            chmod +x scripts/deploy.sh
-            ./scripts/deploy.sh produccion "$GIT_COMMIT"
-          '''
+        sshagent(credentials: ['prod-server-ssh']) {
+          withCredentials([
+            string(credentialsId: 'aws-access-key-id', variable: 'AWS_ACCESS_KEY_ID'),
+            string(credentialsId: 'aws-secret-access-key', variable: 'AWS_SECRET_ACCESS_KEY'),
+            string(credentialsId: 'aws-session-token', variable: 'AWS_SESSION_TOKEN'),
+            string(credentialsId: 'rds-db-host', variable: 'DB_HOST'),
+            string(credentialsId: 'rds-db-password', variable: 'DB_PASSWORD'),
+            string(credentialsId: 'carta-session-secret', variable: 'SESSION_SECRET'),
+          ]) {
+            sh '''
+              chmod +x scripts/deploy.sh
+              ./scripts/deploy.sh produccion "$GIT_COMMIT"
+            '''
+          }
         }
       }
     }

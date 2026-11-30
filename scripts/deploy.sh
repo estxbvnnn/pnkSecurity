@@ -195,11 +195,15 @@ for instancia in $INSTANCIAS_VIEJAS; do
   fi
   echo "   OK: $NUEVA_INSTANCIA healthy."
 
-  # Verificacion de version real, pegandole directo a la IP privada de la
-  # instancia (no al Load Balancer, que podria contestar con otra instancia).
-  IP_PRIVADA=$(aws ec2 describe-instances --region "$REGION" --instance-ids "$NUEVA_INSTANCIA" \
-    --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text)
-  VERSION_DESPLEGADA=$(curl -s --max-time 10 "http://$IP_PRIVADA/health" | python3 -c "import json,sys; print(json.load(sys.stdin).get('version',''))" 2>/dev/null)
+  # Verificacion de version real. Quien corre este script (Jenkins) vive en
+  # una VPC distinta a la de las instancias, asi que no tiene ruta de red a
+  # su IP privada -- se verifica por SSH a la IP publica (el security group
+  # de la app deja 22 abierto) y se corre el curl DESDE la propia instancia.
+  IP_PUBLICA=$(aws ec2 describe-instances --region "$REGION" --instance-ids "$NUEVA_INSTANCIA" \
+    --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+  VERSION_DESPLEGADA=$(ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 "ec2-user@$IP_PUBLICA" \
+    "curl -s --max-time 10 http://127.0.0.1/health" 2>/dev/null \
+    | python3 -c "import json,sys; print(json.load(sys.stdin).get('version',''))" 2>/dev/null)
   if [ "$VERSION_DESPLEGADA" != "$VERSION" ]; then
     echo "ERROR: /health de $NUEVA_INSTANCIA informo version '$VERSION_DESPLEGADA', se esperaba '$VERSION'." >&2
     exit 1
