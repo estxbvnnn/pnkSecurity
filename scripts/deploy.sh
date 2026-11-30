@@ -133,9 +133,11 @@ TG_ARN=$(aws elbv2 describe-target-groups --region "$REGION" --names "$TG_NAME" 
 
 esperar_salud() {
   # $1 = instance-id a esperar que este "healthy" en el target group.
+  # 40 intentos * 15s = 10 minutos -- instalar Docker + clonar + compilar
+  # a veces tarda mas de los 5 minutos originales.
   local instancia="$1"
   local intentos=0
-  while [ "$intentos" -lt 20 ]; do
+  while [ "$intentos" -lt 40 ]; do
     local estado
     estado=$(aws elbv2 describe-target-health --region "$REGION" --target-group-arn "$TG_ARN" \
       --targets "Id=$instancia" --query 'TargetHealthDescriptions[0].TargetHealth.State' --output text 2>/dev/null)
