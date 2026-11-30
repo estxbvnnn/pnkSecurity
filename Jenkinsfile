@@ -122,6 +122,7 @@ pipeline {
           string(credentialsId: 'carta-session-secret', variable: 'SESSION_SECRET'),
         ]) {
           sh '''
+            echo "DIAGNOSTICO (se saca despues): largo DB_HOST=${#DB_HOST} DB_PASSWORD=${#DB_PASSWORD} SESSION_SECRET=${#SESSION_SECRET}"
             chmod +x scripts/deploy.sh
             ./scripts/deploy.sh produccion "$GIT_COMMIT"
           '''
