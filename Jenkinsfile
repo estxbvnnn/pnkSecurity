@@ -88,13 +88,19 @@ pipeline {
                   script: '''
                     mkdir -p dependency-check-report
                     export JAVA_OPTS="-Xmx384m"
+                    NVD_ARG=""
+                    if [ -n "$NVD_API_KEY" ]; then
+                      NVD_ARG="--nvdApiKey $NVD_API_KEY"
+                    else
+                      echo "AVISO: credencial nvd-api-key vacia -- corre sin key (mas lento por rate-limit de NVD, no bloquea)."
+                    fi
                     "$DEPENDENCY_CHECK_HOME"/bin/dependency-check.sh \
                       --project "carta-digital-node" \
                       --scan "package-lock.json" \
                       --format HTML --format JSON \
                       --out dependency-check-report \
                       --disableAssembly \
-                      --nvdApiKey "$NVD_API_KEY" \
+                      $NVD_ARG \
                       --failOnCVSS 9
                   ''',
                   returnStatus: true
