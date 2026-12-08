@@ -342,7 +342,13 @@ systemctl daemon-reload
 # resuelve la URL de la ULTIMA release via la API de GitHub en vez de fijar
 # un numero de version a mano, que podria dejar de existir con el tiempo).
 PLUGIN_MGR_URL=\$(curl -fsSL https://api.github.com/repos/jenkinsci/plugin-installation-manager-tool/releases/latest \
-  | grep "browser_download_url.*\\.jar" | cut -d '"' -f4)
+  | grep "browser_download_url.*\\.jar\\"" | head -1 | cut -d '"' -f4)
+if [ -z "\$PLUGIN_MGR_URL" ]; then
+  # La API de GitHub a veces da rate-limit (60 req/hora sin autenticar,
+  # compartido por toda la IP del Lab) -- si pasa, se cae a una version fija
+  # conocida en vez de dejar todo el script sin plugins.
+  PLUGIN_MGR_URL="https://github.com/jenkinsci/plugin-installation-manager-tool/releases/download/2.17.0/jenkins-plugin-manager-2.17.0.jar"
+fi
 curl -fsSL -o /opt/jenkins-plugin-manager.jar "\$PLUGIN_MGR_URL"
 java -jar /opt/jenkins-plugin-manager.jar --war "\$JENKINS_WAR" \
   --plugins git workflow-aggregator ssh-agent ssh-credentials plain-credentials credentials-binding timestamper \
