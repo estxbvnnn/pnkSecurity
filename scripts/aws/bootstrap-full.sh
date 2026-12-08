@@ -316,7 +316,7 @@ mkdir -p /usr/share/keyrings
 JENKINS_KEYID=\$(curl -fsSL https://pkg.jenkins.io/debian-stable/binary/Release.gpg \
   | gpg --list-packets 2>/dev/null | grep -oE "issuer key ID [0-9A-F]+" | head -1 | awk '{print \$NF}')
 curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x\${JENKINS_KEYID}&options=mr" \
-  | gpg --dearmor -o /usr/share/keyrings/jenkins-keyring.gpg
+  | gpg --batch --no-tty --yes --dearmor -o /usr/share/keyrings/jenkins-keyring.gpg
 echo "deb [signed-by=/usr/share/keyrings/jenkins-keyring.gpg] https://pkg.jenkins.io/debian-stable binary/" \
   | tee /etc/apt/sources.list.d/jenkins.list >/dev/null
 apt-get update -y
