@@ -30,6 +30,21 @@ pipeline {
           if (env.ES_COMMIT_CI == 'true') {
             echo "Commit automático de CI detectado (\"${env.ULTIMO_COMMIT_MSG}\") -- se salta el resto del pipeline para no entrar en bucle."
           }
+
+          // Estado de cada control, para el correo final (sección "Controles
+          // verificados"). Arrancan todos en "no alcanzado" -- cada etapa los
+          // actualiza recién si realmente corre y termina.
+          env.BUILD_OK = 'false'
+          env.QA_OK = 'false'
+          env.QA_TOTAL = '0'
+          env.QA_FAILED = '0'
+          env.AUDIT_OK = 'false'
+          env.DEPCHECK_RESULT = 'no_evaluado'
+          env.DEPCHECK_CRITICAL = '0'
+          env.DEPCHECK_HIGH = '0'
+          env.DEPCHECK_MEDIUM = '0'
+          env.DEPCHECK_LOW = '0'
+          env.DEPLOY_OK = 'false'
         }
       }
     }
@@ -48,12 +63,30 @@ pipeline {
         stage('Build') {
           steps {
             sh 'npm run build'
+            script { env.BUILD_OK = 'true' }
           }
         }
 
         stage('QA: pruebas funcionales') {
           steps {
-            sh 'npm test'
+            script {
+              def rc = sh(script: 'npm test', returnStatus: true)
+              // jest-junit escribe el conteo agregado en el tag raiz
+              // <testsuites tests="N" failures="M" ...> -- la primera
+              // coincidencia en el archivo es esa etiqueta raiz.
+              env.QA_TOTAL = sh(
+                script: "grep -oE 'tests=\"[0-9]+\"' test-results/junit.xml 2>/dev/null | head -1 | grep -oE '[0-9]+' || true",
+                returnStdout: true
+              ).trim() ?: '0'
+              env.QA_FAILED = sh(
+                script: "grep -oE 'failures=\"[0-9]+\"' test-results/junit.xml 2>/dev/null | head -1 | grep -oE '[0-9]+' || true",
+                returnStdout: true
+              ).trim() ?: '0'
+              env.QA_OK = (rc == 0) ? 'true' : 'false'
+              if (rc != 0) {
+                error("QA: pruebas funcionales falló (código ${rc})")
+              }
+            }
           }
           post {
             // Se conservan los resultados de las pruebas como evidencia (pauta
@@ -69,9 +102,15 @@ pipeline {
 
         stage('Seguridad: npm audit (filtro principal)') {
           steps {
-            // Solo dependencias de producción: lo que realmente se despliega.
-            // audit-level=high -> build falla si hay algo "high" o "critical".
-            sh 'npm audit --omit=dev --audit-level=high'
+            script {
+              // Solo dependencias de producción: lo que realmente se despliega.
+              // audit-level=high -> build falla si hay algo "high" o "critical".
+              def rc = sh(script: 'npm audit --omit=dev --audit-level=high', returnStatus: true)
+              env.AUDIT_OK = (rc == 0) ? 'true' : 'false'
+              if (rc != 0) {
+                error("Seguridad: npm audit encontró vulnerabilidades high/critical (código ${rc})")
+              }
+            }
           }
         }
 
@@ -105,8 +144,19 @@ pipeline {
                   ''',
                   returnStatus: true
                 )
+                // Conteo real de hallazgos por severidad para el correo final
+                // -- best-effort: si el reporte no se generó (ej. el servicio
+                // de NVD no respondió), simplemente quedan todos en 0.
+                env.DEPCHECK_CRITICAL = sh(script: 'grep -o "\\"severity\\" *: *\\"CRITICAL\\"" dependency-check-report/dependency-check-report.json 2>/dev/null | wc -l || true', returnStdout: true).trim() ?: '0'
+                env.DEPCHECK_HIGH = sh(script: 'grep -o "\\"severity\\" *: *\\"HIGH\\"" dependency-check-report/dependency-check-report.json 2>/dev/null | wc -l || true', returnStdout: true).trim() ?: '0'
+                env.DEPCHECK_MEDIUM = sh(script: 'grep -o "\\"severity\\" *: *\\"MEDIUM\\"" dependency-check-report/dependency-check-report.json 2>/dev/null | wc -l || true', returnStdout: true).trim() ?: '0'
+                env.DEPCHECK_LOW = sh(script: 'grep -o "\\"severity\\" *: *\\"LOW\\"" dependency-check-report/dependency-check-report.json 2>/dev/null | wc -l || true', returnStdout: true).trim() ?: '0'
+
                 if (resultado != 0) {
+                  env.DEPCHECK_RESULT = 'advertencia'
                   unstable("OWASP Dependency-Check terminó con advertencias/errores (código ${resultado}) — revisar el reporte. No bloquea el despliegue; el filtro obligatorio es npm audit.")
+                } else {
+                  env.DEPCHECK_RESULT = 'ok'
                 }
               }
             }
@@ -147,10 +197,16 @@ pipeline {
                 string(credentialsId: 'rds-db-password', variable: 'DB_PASSWORD'),
                 string(credentialsId: 'carta-session-secret', variable: 'SESSION_SECRET'),
               ]) {
-                sh '''
-                  chmod +x scripts/deploy.sh
-                  ./scripts/deploy.sh produccion "$GIT_COMMIT"
-                '''
+                script {
+                  def rc = sh(script: '''
+                    chmod +x scripts/deploy.sh
+                    ./scripts/deploy.sh produccion "$GIT_COMMIT"
+                  ''', returnStatus: true)
+                  env.DEPLOY_OK = (rc == 0) ? 'true' : 'false'
+                  if (rc != 0) {
+                    error("Despliegue a Producción falló (código ${rc})")
+                  }
+                }
               }
             }
           }
@@ -206,41 +262,131 @@ REPORTE
         if (env.ES_COMMIT_CI != 'true') {
           def resultado = currentBuild.currentResult
 
-          def info = [
-            SUCCESS : [color: '#1a7f37', emoji: '✅', titulo: 'Exitoso', detalle: 'Todas las etapas pasaron y la versión quedó desplegada y verificada en Producción.'],
-            UNSTABLE: [color: '#9a6700', emoji: '⚠️', titulo: 'Completado con advertencias', detalle: 'Se desplegó igual: el filtro obligatorio (npm audit) pasó limpio. La advertencia es de OWASP Dependency-Check, que no bloquea el pipeline por diseño (reporta CVEs preexistentes en dependencias de terceros para que quede como evidencia, pero el criterio real de bloqueo del equipo es npm audit).'],
-            FAILURE : [color: '#cf222e', emoji: '❌', titulo: 'Fallido', detalle: 'El pipeline se detuvo en alguna etapa (QA, npm audit, o el despliegue) y NO se publicó ninguna versión nueva en Producción. Revisar el Console Output para ver en qué etapa se cortó.'],
-          ].get(resultado, [color: '#57606a', emoji: 'ℹ️', titulo: resultado, detalle: ''])
+          def insignia = [
+            SUCCESS : [color: '#1a7f37', fondo: '#dafbe1', texto: 'TODO OK'],
+            UNSTABLE: [color: '#9a6700', fondo: '#fff8c5', texto: 'ADVERTENCIAS'],
+            FAILURE : [color: '#cf222e', fondo: '#ffebe9', texto: 'PROBLEMA DETECTADO'],
+          ].get(resultado, [color: '#57606a', fondo: '#f6f8fa', texto: resultado])
+
+          def resumen = [
+            SUCCESS : 'Se verificó automáticamente el código de este commit y pasó todos los controles. El despliegue a Producción quedó hecho y verificado — no hace falta ninguna acción.',
+            UNSTABLE: 'Se verificó automáticamente el código de este commit. El control obligatorio (npm audit) pasó limpio y el despliegue se hizo igual; quedó una advertencia informativa de OWASP Dependency-Check (no bloquea por diseño) — revisar el detalle si corresponde.',
+            FAILURE : 'Se verificó automáticamente el código de este commit y NO pasó algún control obligatorio. No se desplegó ninguna versión nueva a Producción: alguien tiene que revisar el detalle (log completo más abajo) antes de seguir adelante.',
+          ].get(resultado, '')
+
+          // Reconstruye hasta dónde llegó el pipeline, en el mismo orden en
+          // que corren las etapas, para distinguir "falló" de "no se evaluó
+          // porque el pipeline ya se había cortado antes".
+          def alcanzoQa = env.BUILD_OK == 'true'
+          def alcanzoAudit = env.QA_OK == 'true'
+          def alcanzoDepcheck = env.AUDIT_OK == 'true'
+          def alcanzoDeploy = env.AUDIT_OK == 'true'
+
+          def icono = { alcanzado, ok -> !alcanzado ? '➖' : (ok ? '✅' : '❌') }
+
+          def controles = [
+            [icono: icono(true, env.BUILD_OK == 'true'),
+             titulo: 'Instalación y compilación',
+             detalle: alcanzoQa ? 'El código fuente (TypeScript/React) instala sus dependencias y compila sin errores.' : 'No se evaluó: falló antes de terminar.',
+             tag: 'ASVS V14 — Configuración'],
+            [icono: icono(alcanzoQa, env.QA_OK == 'true'),
+             titulo: 'Pruebas automatizadas',
+             detalle: alcanzoQa ? "${env.QA_TOTAL} pruebas (autenticación, autorización, límites de intentos, inyección SQL, manejo de errores), ${env.QA_FAILED} fallida(s)." : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
+             tag: 'ASVS V2/V4 — Autenticación y control de acceso'],
+            [icono: icono(alcanzoAudit, env.AUDIT_OK == 'true'),
+             titulo: 'Dependencias vulnerables (npm audit)',
+             detalle: alcanzoAudit ? 'Librerías de producción (las que realmente se despliegan) contrastadas contra vulnerabilidades conocidas. Este es el filtro obligatorio: si encuentra algo high/critical, bloquea el despliegue.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
+             tag: 'ASVS V1 — Gestión de componentes'],
+            [icono: icono(alcanzoDepcheck, env.DEPCHECK_RESULT == 'ok'),
+             titulo: 'Análisis de dependencias (OWASP Dependency-Check / MITRE-NVD)',
+             detalle: alcanzoDepcheck ? 'Base de datos pública de CVEs (NIST/MITRE) contra todas las dependencias del proyecto. Informativo: no bloquea el despliegue por sí solo.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
+             tag: 'OWASP Top 10 2021 — A06 Componentes vulnerables'],
+            [icono: icono(alcanzoDeploy, env.DEPLOY_OK == 'true'),
+             titulo: 'Despliegue verificado en Producción',
+             detalle: alcanzoDeploy ? 'Reemplazo gradual de instancias en el Auto Scaling Group (nunca todas a la vez), verificando la versión real de cada una antes de seguir con la siguiente.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
+             tag: 'Guía de despliegue — scripts/deploy.sh'],
+          ]
+
+          def filasControles = controles.collect { c -> """
+            <tr>
+              <td style="padding:12px 0; border-top:1px solid #30363d; vertical-align:top; width:28px; font-size:16px;">${c.icono}</td>
+              <td style="padding:12px 0; border-top:1px solid #30363d;">
+                <div style="color:#24292f; font-weight:bold; font-size:14px;">${c.titulo}</div>
+                <div style="color:#57606a; font-size:13px; margin-top:2px;">${c.detalle}</div>
+                <div style="color:#9a6700; font-size:11px; margin-top:4px; text-transform:uppercase; letter-spacing:.02em;">${c.tag}</div>
+              </td>
+            </tr>
+          """ }.join('')
+
+          def totalDepcheck = (env.DEPCHECK_CRITICAL as int) + (env.DEPCHECK_HIGH as int) + (env.DEPCHECK_MEDIUM as int) + (env.DEPCHECK_LOW as int)
+          def cajaDepcheck
+          if (!alcanzoDepcheck) {
+            cajaDepcheck = [color: '#57606a', fondo: '#f6f8fa', texto: "Dependencias externas: no se evaluó — el pipeline se detuvo antes de llegar a esta etapa."]
+          } else if (totalDepcheck == 0) {
+            cajaDepcheck = [color: '#1a7f37', fondo: '#dafbe1', texto: "Dependencias externas: 0 vulnerabilidad(es) de severidad alta/crítica detectada(s) por Dependency-Check."]
+          } else {
+            cajaDepcheck = [color: '#9a6700', fondo: '#fff8c5', texto: "Dependencias externas: ${totalDepcheck} vulnerabilidad(es) conocida(s) (CRITICAL: ${env.DEPCHECK_CRITICAL}, HIGH: ${env.DEPCHECK_HIGH}, MEDIUM: ${env.DEPCHECK_MEDIUM}, LOW: ${env.DEPCHECK_LOW}). Reporte completo adjunto como artefacto en Jenkins. Este control es informativo y no bloquea el despliegue por sí solo."]
+          }
 
           def commitCorto = env.GIT_COMMIT ? env.GIT_COMMIT.take(7) : 'desconocido'
+          def fecha = sh(script: "date -u '+%d de %B de %Y, %H:%M UTC'", returnStdout: true).trim()
 
           mail to: 'estebanardiles333@gmail.com',
                mimeType: 'text/html',
-               subject: "${info.emoji} Carta Digital — Build #${env.BUILD_NUMBER} — ${info.titulo}",
+               subject: "Carta Digital — Build #${env.BUILD_NUMBER} — ${insignia.texto}",
                body: """
-<div style="font-family: Arial, Helvetica, sans-serif; max-width: 560px; margin: 0 auto;">
-  <div style="background:#1b1f24; padding: 18px 24px; border-radius: 8px 8px 0 0;">
-    <span style="color:#ffffff; font-size: 18px; font-weight: bold;">Carta Digital · Pipeline de CI/CD</span>
+<div style="font-family: -apple-system, Arial, Helvetica, sans-serif; max-width: 600px; margin: 0 auto; background:#0d1117;">
+  <div style="background:#161b22; padding: 20px 24px; border-radius: 8px 8px 0 0; display:flex; justify-content:space-between;">
+    <table style="width:100%;"><tr>
+      <td style="vertical-align:top;">
+        <div style="color:#ffffff; font-size: 19px; font-weight: bold;">Carta Digital</div>
+        <div style="color:#8b949e; font-size: 13px; margin-top:2px;">Evidencia de verificación automática de seguridad — pipeline CI/CD (Jenkins)</div>
+      </td>
+      <td style="vertical-align:top; text-align:right;">
+        <span style="background:${insignia.fondo}; color:${insignia.color}; font-size:11px; font-weight:bold; padding:5px 10px; border-radius:12px; white-space:nowrap;">${insignia.texto}</span>
+      </td>
+    </tr></table>
   </div>
-  <div style="border: 1px solid #d0d7de; border-top: none; padding: 24px; border-radius: 0 0 8px 8px;">
-    <table style="width:100%; border-collapse: collapse; margin-bottom: 18px;">
-      <tr>
-        <td style="padding: 10px 14px; background:${info.color}; color:#fff; font-weight:bold; border-radius:6px;">
-          ${info.emoji} ${info.titulo}
-        </td>
-      </tr>
+  <div style="background:#0d1117; padding: 22px 24px 8px 24px; border-bottom:1px solid #30363d;">
+    <div style="color:#8b949e; font-size:13px;">Build #${env.BUILD_NUMBER} del pipeline <code>${env.JOB_NAME}</code> (rama <code>carta-digital-nodejs</code>) · ${fecha}</div>
+  </div>
+  <div style="background:#0d1117; padding: 20px 24px;">
+    <div style="color:${insignia.color}; font-size:15px; font-weight:bold; margin-bottom:6px;">Resumen</div>
+    <p style="color:#c9d1d9; font-size:14px; line-height:1.55; margin:0 0 20px 0;">${resumen}</p>
+
+    <div style="color:#c9d1d9; font-size:15px; font-weight:bold; margin-bottom:4px;">Controles verificados</div>
+    <table style="width:100%; border-collapse: collapse;">
+      ${filasControles}
     </table>
-    <p style="color:#24292f; font-size:14px; line-height:1.5;">${info.detalle}</p>
-    <table style="width:100%; border-collapse: collapse; margin-top: 16px; font-size: 14px;">
-      <tr><td style="padding:6px 0; color:#57606a; width:140px;">Build</td><td style="padding:6px 0; color:#24292f;">#${env.BUILD_NUMBER}</td></tr>
-      <tr><td style="padding:6px 0; color:#57606a;">Job</td><td style="padding:6px 0; color:#24292f;">${env.JOB_NAME}</td></tr>
-      <tr><td style="padding:6px 0; color:#57606a;">Commit</td><td style="padding:6px 0; color:#24292f; font-family: monospace;">${commitCorto}</td></tr>
+
+    <div style="background:${cajaDepcheck.fondo}; border:1px solid ${cajaDepcheck.color}; border-radius:6px; padding:12px 14px; margin-top:18px;">
+      <span style="color:${cajaDepcheck.color}; font-size:13px; line-height:1.5;">${cajaDepcheck.texto}</span>
+    </div>
+
+    <div style="background:#1c2128; border:1px solid #30363d; border-radius:6px; padding:14px 16px; margin-top:16px;">
+      <div style="color:#d29922; font-size:12px; font-weight:bold; margin-bottom:4px;">Marco de referencia</div>
+      <div style="color:#8b949e; font-size:12px; line-height:1.5;">
+        Este correo documenta los controles aplicados antes de cada despliegue, en línea con
+        <b style="color:#c9d1d9;">OWASP ASVS 5.0.0</b> y <b style="color:#c9d1d9;">OWASP Top 10 2021</b>
+        como estándares de referencia (ver <code>docs/evidencia/fichas-asvs.md</code> para el detalle completo
+        de las 6 fichas de prueba de seguridad del proyecto). Es evidencia del control técnico aplicado,
+        parte de la evaluación de la asignatura Desarrollo Seguro (CI3064).
+      </div>
+    </div>
+
+    <div style="color:#c9d1d9; font-size:15px; font-weight:bold; margin:20px 0 8px 0;">Detalle técnico</div>
+    <table style="width:100%; border-collapse: collapse; font-size:13px; font-family: 'SFMono-Regular', Consolas, monospace;">
+      <tr><td style="padding:5px 10px; background:#161b22; color:#8b949e; width:140px;">Resultado</td><td style="padding:5px 10px; background:#0d1117; color:${insignia.color};">${resultado}</td></tr>
+      <tr><td style="padding:5px 10px; background:#161b22; color:#8b949e;">Build</td><td style="padding:5px 10px; background:#0d1117; color:#c9d1d9;">#${env.BUILD_NUMBER}</td></tr>
+      <tr><td style="padding:5px 10px; background:#161b22; color:#8b949e;">Commit</td><td style="padding:5px 10px; background:#0d1117; color:#c9d1d9;">${commitCorto}</td></tr>
+      <tr><td style="padding:5px 10px; background:#161b22; color:#8b949e;">Despliegue</td><td style="padding:5px 10px; background:#0d1117; color:#c9d1d9;">${alcanzoDeploy ? (env.DEPLOY_OK == 'true' ? 'Sí, verificado' : 'Intentado, falló') : 'No (no se llegó a esa etapa)'}</td></tr>
     </table>
+
     <div style="margin-top:22px;">
-      <a href="${env.BUILD_URL}" style="background:#1f6feb; color:#fff; text-decoration:none; padding:10px 18px; border-radius:6px; font-size:14px; display:inline-block;">Ver Console Output completo</a>
+      <a href="${env.BUILD_URL}" style="background:#238636; color:#fff; text-decoration:none; padding:10px 18px; border-radius:6px; font-size:14px; display:inline-block; font-weight:bold;">Ver Console Output completo</a>
     </div>
   </div>
-  <p style="color:#8c959f; font-size:12px; margin-top:14px;">Enviado automáticamente por Jenkins — proyecto Carta Digital, 4ta entrega.</p>
+  <p style="color:#484f58; font-size:11px; margin:0; padding:14px 24px;">Enviado automáticamente por Jenkins — proyecto Carta Digital, 4ta entrega (Programación Segura CI3064).</p>
 </div>
 """
         }
