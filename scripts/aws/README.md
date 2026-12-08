@@ -5,7 +5,51 @@ Para correr en **AWS CloudShell**. Documentación completa:
 y el manual en PDF (`docs/manual-implementacion.pdf`). Esto es solo el resumen
 para llegar y usar.
 
-## Orden de ejecución (primera vez)
+## ¿Se perdió el acceso a la cuenta/lab de AWS? → `bootstrap-full.sh`
+
+Si la cuenta anterior quedó inaccesible (sesión de AWS Academy vencida o
+reseteada) y hay que reconstruir **todo** de cero (RDS, Load Balancer, Auto
+Scaling y Jenkins) en una cuenta nueva y vacía, usá este único script en vez
+de los pasos de abajo uno por uno:
+
+```bash
+git clone --branch carta-digital-nodejs --single-branch \
+  https://github.com/estxbvnnn/pnkSecurity.git
+cd pnkSecurity
+chmod +x scripts/aws/bootstrap-full.sh
+./scripts/aws/bootstrap-full.sh
+```
+
+No hace falta exportar nada: genera contraseñas/secretos aleatorios solos y
+los imprime al final (y los deja guardados en
+`$HOME/carta-digital-deploy-info.txt` dentro de CloudShell — no se pierden
+aunque se cierre la pestaña). Tarda unos 10-15 minutos en total (la mayor
+parte esperando a RDS y a que Jenkins termine de instalarse solo).
+
+Qué hace de punta a punta: security groups, key pair nueva (el .pem queda en
+`$HOME`, es la única forma de entrar por SSH de ahora en adelante), RDS
+Multi-AZ con el esquema y los datos reales ya cargados, una instancia de
+Jenkins completamente configurada (usuario admin, las 6 credenciales del
+`Jenkinsfile`, y el job `carta-digital-pipeline` apuntando a este repo), y el
+Load Balancer + Auto Scaling Group de siempre.
+
+Qué sigue siendo manual después: actualizar el `ORIGIN` del Worker de
+Cloudflare al DNS nuevo del ALB, confirmar en la UI de Jenkins que el job y
+las credenciales quedaron bien (el script imprime exactamente qué revisar),
+y lanzar el primer build. El detalle completo de cada paso, qué hacer si algo
+no se automatizó solo, y por qué está armado así, está en los comentarios al
+principio de `bootstrap-full.sh` — leelos antes de correrlo.
+
+**Importante:** este script no se pudo probar de punta a punta contra una
+cuenta de AWS real durante su creación (se armó y se verificó por partes —
+sintaxis, y la sustitución de variables dentro de los heredocs anidados,
+renderizando el user-data con valores de prueba). Es razonablemente probable
+que la primera corrida real necesite algún ajuste chico, igual que pasó con
+`migrate-to-rds.sh` y `setup-load-balancer-asg.sh` la primera vez. Si algo
+falla, pegá el error tal cual (y si es de la instancia de Jenkins, el
+contenido de `/var/log/user-data.log` por SSH) para poder corregirlo rápido.
+
+## Orden de ejecución manual, paso por paso (si preferís ir controlando cada parte)
 
 ```bash
 git clone --branch carta-digital-nodejs --single-branch \
