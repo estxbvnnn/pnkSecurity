@@ -307,9 +307,17 @@ ${PRIVATE_KEY_CONTENT}
 SSHKEY
 chmod 600 /var/lib/jenkins-ssh/prod-server-ssh.pem
 
-# ---- Jenkins (repo oficial)
-curl -fsSL https://pkg.jenkins.io/debian-stable/jenkins.io-2023.key | tee /usr/share/keyrings/jenkins-keyring.asc >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/" \
+# ---- Jenkins (repo oficial). La llave de firma del repo la rota Jenkins
+# de tanto en tanto (ej. "jenkins.io-2023.key" quedo obsoleta); en vez de
+# fijar un año a mano, se detecta el key ID REAL con el que esta firmado
+# el Release del repo ahora mismo, y se trae esa llave puntual desde el
+# keyserver de Ubuntu -- no depende de que adivinemos bien la URL del año.
+mkdir -p /usr/share/keyrings
+JENKINS_KEYID=\$(curl -fsSL https://pkg.jenkins.io/debian-stable/binary/Release.gpg \
+  | gpg --list-packets 2>/dev/null | grep -oE "issuer key ID [0-9A-F]+" | head -1 | awk '{print \$NF}')
+curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x\${JENKINS_KEYID}&options=mr" \
+  | gpg --dearmor -o /usr/share/keyrings/jenkins-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/jenkins-keyring.gpg] https://pkg.jenkins.io/debian-stable binary/" \
   | tee /etc/apt/sources.list.d/jenkins.list >/dev/null
 apt-get update -y
 apt-get install -y jenkins
