@@ -213,44 +213,18 @@ DB_HOST=$(aws rds describe-db-instances --region "$REGION" --db-instance-identif
 echo "DB_HOST=$DB_HOST"
 
 # ------------------------------------------------- 5) Cargar esquema + datos
-echo "== Cargando esquema y datos reales en RDS (db/init.sql) =="
-if ! command -v psql >/dev/null 2>&1; then
-  echo "  Instalando cliente de PostgreSQL en CloudShell..."
-  sudo dnf install -y postgresql15 >/dev/null 2>&1 || sudo yum install -y postgresql15 >/dev/null 2>&1 || true
-fi
-if ! command -v psql >/dev/null 2>&1; then
-  echo "ERROR: no pude instalar 'psql' en esta CloudShell. Instalalo a mano" >&2
-  echo "(sudo dnf install -y postgresql15) y volvé a correr el script." >&2
-  exit 1
-fi
-
-MY_IP=$(curl -s --max-time 5 https://checkip.amazonaws.com | tr -d '[:space:]')
-if [ -z "$MY_IP" ]; then
-  echo "ERROR: no pude detectar la IP pública de esta sesión de CloudShell." >&2
-  exit 1
-fi
-echo "  Abriendo RDS temporalmente a $MY_IP/32 para cargar el esquema..."
-aws ec2 authorize-security-group-ingress --region "$REGION" --group-id "$RDS_SG_ID" \
-  --protocol tcp --port 5432 --cidr "${MY_IP}/32" >/dev/null 2>&1 || true
-
-YA_CARGADO=$(PGPASSWORD="$RDS_MASTER_PASSWORD" psql -h "$DB_HOST" -U "$DB_MASTER_USER" -d postgres -tAc \
-  "SELECT 1 FROM pg_database WHERE datname='carta_digital'" 2>/dev/null)
-
-if [ "$YA_CARGADO" = "1" ]; then
-  echo "  (la base de datos 'carta_digital' ya existe, no la recreo)"
-else
-  PGPASSWORD="$RDS_MASTER_PASSWORD" psql -h "$DB_HOST" -U "$DB_MASTER_USER" -d postgres -v ON_ERROR_STOP=1 <<SQL
-CREATE ROLE carta_app LOGIN PASSWORD '${DB_PASSWORD}';
-GRANT carta_app TO ${DB_MASTER_USER};
-CREATE DATABASE carta_digital OWNER carta_app;
-SQL
-  PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U carta_app -d carta_digital -v ON_ERROR_STOP=1 -f "$INIT_SQL"
-  echo "  Esquema + datos reales cargados."
-fi
-
-echo "  Cerrando el acceso temporal de $MY_IP a RDS..."
-aws ec2 revoke-security-group-ingress --region "$REGION" --group-id "$RDS_SG_ID" \
-  --protocol tcp --port 5432 --cidr "${MY_IP}/32" >/dev/null 2>&1 || true
+# OJO: esto NO se puede hacer desde CloudShell. RDS se crea con
+# --no-publicly-accessible (a propósito, lo pide la pauta), así que su
+# endpoint solo resuelve a una IP PRIVADA de la VPC (algo como 172.31.x.x).
+# CloudShell corre afuera de la VPC: abrir el security group a la IP de
+# CloudShell no sirve de nada porque no hay ninguna RUTA de red hacia esa
+# IP privada (los security groups solo filtran tráfico que ya puede llegar,
+# no crean conectividad). Por eso esto se hace contra el Jenkins (que SÍ
+# vive dentro de la VPC) una vez que terminó de instalarse -- ver más abajo,
+# dentro del propio user-data de Jenkins.
+echo "== El esquema y los datos reales (db/init.sql) se cargan automáticamente"
+echo "   desde el propio Jenkins (dentro de la VPC) una vez que arranca -- ver"
+echo "   el resumen final para cómo confirmarlo."
 
 # ------------------------------------------------- 6) Credenciales de AWS
 echo "== Leyendo las credenciales de AWS de ESTA sesión (para precargarlas en Jenkins) =="
@@ -289,6 +263,28 @@ sudo -u postgres psql -v ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE carta_test LOGIN PASSWORD 'jenkins_test_only_2026';
 CREATE DATABASE carta_digital_test OWNER carta_test;
 SQL
+
+# ---- Esquema + datos reales en RDS (db/init.sql)
+# Esto NO se puede hacer desde CloudShell (RDS es --no-publicly-accessible,
+# su endpoint solo resuelve a una IP privada de la VPC) -- pero esta propia
+# instancia SI vive dentro de la VPC y el security group de RDS ya le
+# permite llegar por 5432, asi que se hace acá, apenas Postgres (el cliente
+# psql) queda instalado.
+git clone --branch "${GITHUB_BRANCH}" "${GITHUB_REPO}" /opt/carta-digital-bootstrap
+YA_CARGADO=\$(PGPASSWORD="${RDS_MASTER_PASSWORD}" psql -h "${DB_HOST}" -U carta_admin -d postgres -tAc \
+  "SELECT 1 FROM pg_database WHERE datname='carta_digital'" 2>/dev/null)
+if [ "\$YA_CARGADO" = "1" ]; then
+  echo "La base 'carta_digital' ya existia en RDS, no la recreo." >> /var/log/user-data.log
+else
+  PGPASSWORD="${RDS_MASTER_PASSWORD}" psql -h "${DB_HOST}" -U carta_admin -d postgres -v ON_ERROR_STOP=1 <<SQL
+CREATE ROLE carta_app LOGIN PASSWORD '${DB_PASSWORD}';
+GRANT carta_app TO carta_admin;
+CREATE DATABASE carta_digital OWNER carta_app;
+SQL
+  PGPASSWORD="${DB_PASSWORD}" psql -h "${DB_HOST}" -U carta_app -d carta_digital -v ON_ERROR_STOP=1 \
+    -f /opt/carta-digital-bootstrap/db/init.sql
+  echo "Esquema + datos reales cargados en RDS." >> /var/log/user-data.log
+fi
 
 # ---- Node.js 20.x
 curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
