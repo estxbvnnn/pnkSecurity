@@ -204,13 +204,44 @@ REPORTE
         // No se manda correo por los builds "fantasma" que dispara el
         // propio commit de "Registrar build" (ver etapa Checkout).
         if (env.ES_COMMIT_CI != 'true') {
+          def resultado = currentBuild.currentResult
+
+          def info = [
+            SUCCESS : [color: '#1a7f37', emoji: '✅', titulo: 'Exitoso', detalle: 'Todas las etapas pasaron y la versión quedó desplegada y verificada en Producción.'],
+            UNSTABLE: [color: '#9a6700', emoji: '⚠️', titulo: 'Completado con advertencias', detalle: 'Se desplegó igual: el filtro obligatorio (npm audit) pasó limpio. La advertencia es de OWASP Dependency-Check, que no bloquea el pipeline por diseño (reporta CVEs preexistentes en dependencias de terceros para que quede como evidencia, pero el criterio real de bloqueo del equipo es npm audit).'],
+            FAILURE : [color: '#cf222e', emoji: '❌', titulo: 'Fallido', detalle: 'El pipeline se detuvo en alguna etapa (QA, npm audit, o el despliegue) y NO se publicó ninguna versión nueva en Producción. Revisar el Console Output para ver en qué etapa se cortó.'],
+          ].get(resultado, [color: '#57606a', emoji: 'ℹ️', titulo: resultado, detalle: ''])
+
+          def commitCorto = env.GIT_COMMIT ? env.GIT_COMMIT.take(7) : 'desconocido'
+
           mail to: 'estebanardiles333@gmail.com',
-               subject: "Carta Digital - Build #${env.BUILD_NUMBER} - ${currentBuild.currentResult}",
-               body: """Pipeline: ${env.JOB_NAME}
-Build: #${env.BUILD_NUMBER}
-Resultado: ${currentBuild.currentResult}
-Commit: ${env.GIT_COMMIT}
-Detalle: ${env.BUILD_URL}
+               mimeType: 'text/html',
+               subject: "${info.emoji} Carta Digital — Build #${env.BUILD_NUMBER} — ${info.titulo}",
+               body: """
+<div style="font-family: Arial, Helvetica, sans-serif; max-width: 560px; margin: 0 auto;">
+  <div style="background:#1b1f24; padding: 18px 24px; border-radius: 8px 8px 0 0;">
+    <span style="color:#ffffff; font-size: 18px; font-weight: bold;">Carta Digital · Pipeline de CI/CD</span>
+  </div>
+  <div style="border: 1px solid #d0d7de; border-top: none; padding: 24px; border-radius: 0 0 8px 8px;">
+    <table style="width:100%; border-collapse: collapse; margin-bottom: 18px;">
+      <tr>
+        <td style="padding: 10px 14px; background:${info.color}; color:#fff; font-weight:bold; border-radius:6px;">
+          ${info.emoji} ${info.titulo}
+        </td>
+      </tr>
+    </table>
+    <p style="color:#24292f; font-size:14px; line-height:1.5;">${info.detalle}</p>
+    <table style="width:100%; border-collapse: collapse; margin-top: 16px; font-size: 14px;">
+      <tr><td style="padding:6px 0; color:#57606a; width:140px;">Build</td><td style="padding:6px 0; color:#24292f;">#${env.BUILD_NUMBER}</td></tr>
+      <tr><td style="padding:6px 0; color:#57606a;">Job</td><td style="padding:6px 0; color:#24292f;">${env.JOB_NAME}</td></tr>
+      <tr><td style="padding:6px 0; color:#57606a;">Commit</td><td style="padding:6px 0; color:#24292f; font-family: monospace;">${commitCorto}</td></tr>
+    </table>
+    <div style="margin-top:22px;">
+      <a href="${env.BUILD_URL}" style="background:#1f6feb; color:#fff; text-decoration:none; padding:10px 18px; border-radius:6px; font-size:14px; display:inline-block;">Ver Console Output completo</a>
+    </div>
+  </div>
+  <p style="color:#8c959f; font-size:12px; margin-top:14px;">Enviado automáticamente por Jenkins — proyecto Carta Digital, 4ta entrega.</p>
+</div>
 """
         }
       }
