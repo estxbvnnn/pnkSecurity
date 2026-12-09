@@ -1,8 +1,8 @@
 # Último build de Jenkins
 
-- **Build:** #24
-- **Commit construido:** 5ea6846a681b1ed684e5d383101f97b910744703
-- **Fecha (hora de Chile):** 09-12-2026 15:49:58
+- **Build:** #26
+- **Commit construido:** a8c0e5eccdf54706d41ab2ab4a8bffa299a00033
+- **Fecha (hora de Chile):** 09-12-2026 15:57:10
 - **Job:** carta-digital-pipeline
 - **URL del build:** null
 
@@ -12,15 +12,15 @@
 | --- | --- | --- | --- |
 | Checkout | OK | 3 s |  |
 | Instalar dependencias | OK | 16 s |  |
-| Build | OK | 20 s |  |
-| QA: pruebas funcionales | OK | 21 s |  |
+| Build | OK | 19 s |  |
+| QA: pruebas funcionales | OK | 20 s |  |
 | Seguridad: npm audit | OK | 3 s |  |
-| Seguridad: OSV-Scanner | OK | 3 s |  |
-| Seguridad: OWASP Dependency-Check | Advertencia | 4 min 27 s |  |
+| Seguridad: OSV-Scanner | OK | 4 s |  |
+| Seguridad: OWASP Dependency-Check | Advertencia | 49 s |  |
 | Aprobación manual para Producción | OK | 3 s | incluye la espera de una persona |
-| Despliegue a Producción | OK | 3 min 31 s |  |
-| Registrar build | En curso | 326 ms |  |
-| Total del build |  | 9 min 11 s | sin la espera de aprobación: 9 min 7 s |
+| Despliegue a Producción | OK | 3 min 10 s |  |
+| Registrar build | En curso | 329 ms |  |
+| Total del build |  | 5 min 11 s | sin la espera de aprobación: 5 min 7 s |
 
 ## Herramientas utilizadas
 
@@ -39,12 +39,12 @@
 
 | Suite | Pruebas | Resultado | Omitidas | Tiempo |
 | --- | --- | --- | --- | --- |
-| Rate limiting de login (equivalente VUL-20) | 1 | OK | 0 | 3.225 s |
-| Panel de administración | 4 | OK | 0 | 2.621 s |
-| Autenticación y control de acceso | 6 | OK | 0 | 2.428 s |
-| Ventas: estado de pedido y panel General | 3 | OK | 0 | 2.172 s |
-| Carrito y checkout | 5 | OK | 0 | 0.638 s |
-| API pública (carta) | 6 | OK | 0 | 0.707 s |
+| Rate limiting de login (equivalente VUL-20) | 1 | OK | 0 | 3.288 s |
+| Panel de administración | 4 | OK | 0 | 2.74 s |
+| Autenticación y control de acceso | 6 | OK | 0 | 2.361 s |
+| Ventas: estado de pedido y panel General | 3 | OK | 0 | 2.155 s |
+| API pública (carta) | 6 | OK | 0 | 0.896 s |
+| Carrito y checkout | 5 | OK | 0 | 0.605 s |
 
 ## npm audit (dependencias de producción)
 
