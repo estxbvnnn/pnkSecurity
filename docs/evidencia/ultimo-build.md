@@ -1,8 +1,8 @@
 # Último build de Jenkins
 
-- **Build:** #22
-- **Commit construido:** 6ee72667a386a0b779141f3c99786b75fad615fa
-- **Fecha (hora de Chile):** 09-12-2026 15:37:39
+- **Build:** #24
+- **Commit construido:** 5ea6846a681b1ed684e5d383101f97b910744703
+- **Fecha (hora de Chile):** 09-12-2026 15:49:58
 - **Job:** carta-digital-pipeline
 - **URL del build:** null
 
@@ -11,15 +11,16 @@
 | Etapa | Estado | Duración | Nota |
 | --- | --- | --- | --- |
 | Checkout | OK | 3 s |  |
-| Instalar dependencias | OK | 21 s |  |
-| Build | OK | 23 s |  |
-| QA: pruebas funcionales | OK | 23 s |  |
-| Seguridad: npm audit | OK | 4 s |  |
-| Seguridad: OWASP Dependency-Check | Advertencia | 5 min 54 s |  |
-| Aprobación manual para Producción | OK | 4 s | incluye la espera de una persona |
-| Despliegue a Producción | OK | 3 min 11 s |  |
-| Registrar build | En curso | 332 ms |  |
-| Total del build |  | 10 min 27 s | sin la espera de aprobación: 10 min 23 s |
+| Instalar dependencias | OK | 16 s |  |
+| Build | OK | 20 s |  |
+| QA: pruebas funcionales | OK | 21 s |  |
+| Seguridad: npm audit | OK | 3 s |  |
+| Seguridad: OSV-Scanner | OK | 3 s |  |
+| Seguridad: OWASP Dependency-Check | Advertencia | 4 min 27 s |  |
+| Aprobación manual para Producción | OK | 3 s | incluye la espera de una persona |
+| Despliegue a Producción | OK | 3 min 31 s |  |
+| Registrar build | En curso | 326 ms |  |
+| Total del build |  | 9 min 11 s | sin la espera de aprobación: 9 min 7 s |
 
 ## Herramientas utilizadas
 
@@ -38,12 +39,12 @@
 
 | Suite | Pruebas | Resultado | Omitidas | Tiempo |
 | --- | --- | --- | --- | --- |
-| Rate limiting de login (equivalente VUL-20) | 1 | OK | 0 | 3.581 s |
-| Autenticación y control de acceso | 6 | OK | 0 | 2.813 s |
-| Panel de administración | 4 | OK | 0 | 3.405 s |
-| Ventas: estado de pedido y panel General | 3 | OK | 0 | 2.507 s |
-| Carrito y checkout | 5 | OK | 0 | 0.726 s |
-| API pública (carta) | 6 | OK | 0 | 0.604 s |
+| Rate limiting de login (equivalente VUL-20) | 1 | OK | 0 | 3.225 s |
+| Panel de administración | 4 | OK | 0 | 2.621 s |
+| Autenticación y control de acceso | 6 | OK | 0 | 2.428 s |
+| Ventas: estado de pedido y panel General | 3 | OK | 0 | 2.172 s |
+| Carrito y checkout | 5 | OK | 0 | 0.638 s |
+| API pública (carta) | 6 | OK | 0 | 0.707 s |
 
 ## npm audit (dependencias de producción)
 
@@ -53,5 +54,16 @@
 | Altas | 0 |
 | Moderadas | 0 |
 | Bajas | 0 |
+
+## OSV-Scanner (CVE/GHSA conocidos; incluye dependencias de desarrollo)
+
+| Severidad | Cantidad |
+| --- | --- |
+| Críticas | 1 |
+| Altas | 3 |
+| Moderadas | 19 |
+| Bajas | 3 |
+| Sin clasificar | 0 |
+| Total de avisos únicos | 26 |
 
 (El tiempo de esta última etapa y el total se cierran al terminar el build; el detalle completo está en el correo y en la consola de Jenkins.)
