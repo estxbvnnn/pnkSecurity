@@ -369,18 +369,17 @@ pipeline {
           // siguiente, y devuelve un código de error si algo falla -- eso hace
           // fallar esta etapa (y el pipeline entero), no solo quedar en amarillo.
           //
-          // Requiere que existan en Jenkins (Manage Jenkins → Credentials) los
-          // "Secret text": aws-access-key-id, aws-secret-access-key,
-          // aws-session-token (credenciales temporales del Learner Lab --
-          // hay que refrescarlas cuando vencen), rds-db-host, rds-db-password
-          // y carta-session-secret.
+          // Las credenciales de AWS ya no se guardan en Jenkins: la instancia
+          // de Jenkins tiene asociado el perfil LabInstanceProfile (rol
+          // LabRole) y el AWS CLI toma credenciales temporales de ahí, que
+          // se renuevan solas (antes vencían y el despliegue fallaba con
+          // RequestExpired). Requiere que existan en Jenkins (Manage Jenkins →
+          // Credentials) los "Secret text": rds-db-host, rds-db-password y
+          // carta-session-secret.
           steps {
             script { marcar('Despliegue a Producción') }
             sshagent(credentials: ['prod-server-ssh']) {
               withCredentials([
-                string(credentialsId: 'aws-access-key-id', variable: 'AWS_ACCESS_KEY_ID'),
-                string(credentialsId: 'aws-secret-access-key', variable: 'AWS_SECRET_ACCESS_KEY'),
-                string(credentialsId: 'aws-session-token', variable: 'AWS_SESSION_TOKEN'),
                 string(credentialsId: 'rds-db-host', variable: 'DB_HOST'),
                 string(credentialsId: 'rds-db-password', variable: 'DB_PASSWORD'),
                 string(credentialsId: 'carta-session-secret', variable: 'SESSION_SECRET'),
@@ -447,7 +446,7 @@ ${reporteMarkdown(false)}
       echo "Pipeline con advertencias (ver OWASP Dependency-Check) — se desplegó igual porque el filtro obligatorio (npm audit) pasó."
     }
     failure {
-      echo "Pipeline FALLÓ (QA o npm audit) — NO se despliega a Producción. Revisar los logs de la etapa que falló."
+      echo "Pipeline FALLÓ — revisar la etapa marcada con FALLÓ en la tabla 'Tiempo por etapa' (QA, npm audit o despliegue) y su log."
     }
     always {
       script {
@@ -522,6 +521,8 @@ ${reporteMarkdown(false)}
           def cajaDepcheck
           if (!alcanzoDepcheck) {
             cajaDepcheck = [color: '#57606a', fondo: '#f6f8fa', texto: "Dependencias externas: no se evaluó — el pipeline se detuvo antes de llegar a esta etapa."]
+          } else if (env.DEPCHECK_RESULT == 'advertencia' && totalDepcheck == 0) {
+            cajaDepcheck = [color: '#9a6700', fondo: '#fff8c5', texto: "Dependencias externas: Dependency-Check NO pudo analizar (no logró conectarse a su base de datos de CVEs), así que no hay resultados. Esto no significa 0 vulnerabilidades; el control obligatorio (npm audit) sí se ejecutó. Informativo: no bloquea el despliegue."]
           } else if (totalDepcheck == 0) {
             cajaDepcheck = [color: '#1a7f37', fondo: '#dafbe1', texto: "Dependencias externas: 0 vulnerabilidad(es) de severidad alta/crítica detectada(s) por Dependency-Check."]
           } else {
