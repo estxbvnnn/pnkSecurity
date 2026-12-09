@@ -1,8 +1,8 @@
 # Último build de Jenkins
 
-- **Build:** #26
-- **Commit construido:** a8c0e5eccdf54706d41ab2ab4a8bffa299a00033
-- **Fecha (hora de Chile):** 09-12-2026 15:57:10
+- **Build:** #28
+- **Commit construido:** 24a305eeb5b934bd97018a211deb1fe4d6ecd149
+- **Fecha (hora de Chile):** 09-12-2026 16:41:24
 - **Job:** carta-digital-pipeline
 - **URL del build:** null
 
@@ -11,16 +11,16 @@
 | Etapa | Estado | Duración | Nota |
 | --- | --- | --- | --- |
 | Checkout | OK | 3 s |  |
-| Instalar dependencias | OK | 16 s |  |
+| Instalar dependencias | OK | 15 s |  |
 | Build | OK | 19 s |  |
 | QA: pruebas funcionales | OK | 20 s |  |
 | Seguridad: npm audit | OK | 3 s |  |
-| Seguridad: OSV-Scanner | OK | 4 s |  |
-| Seguridad: OWASP Dependency-Check | Advertencia | 49 s |  |
-| Aprobación manual para Producción | OK | 3 s | incluye la espera de una persona |
+| Seguridad: OSV-Scanner | OK | 3 s |  |
+| Seguridad: OWASP Dependency-Check | Advertencia | 5 min 49 s |  |
+| Aprobación manual para Producción | OK | 8 s | incluye la espera de una persona |
 | Despliegue a Producción | OK | 3 min 10 s |  |
-| Registrar build | En curso | 329 ms |  |
-| Total del build |  | 5 min 11 s | sin la espera de aprobación: 5 min 7 s |
+| Registrar build | En curso | 350 ms |  |
+| Total del build |  | 10 min 13 s | sin la espera de aprobación: 10 min 5 s |
 
 ## Herramientas utilizadas
 
@@ -39,12 +39,12 @@
 
 | Suite | Pruebas | Resultado | Omitidas | Tiempo |
 | --- | --- | --- | --- | --- |
-| Rate limiting de login (equivalente VUL-20) | 1 | OK | 0 | 3.288 s |
-| Panel de administración | 4 | OK | 0 | 2.74 s |
-| Autenticación y control de acceso | 6 | OK | 0 | 2.361 s |
-| Ventas: estado de pedido y panel General | 3 | OK | 0 | 2.155 s |
-| API pública (carta) | 6 | OK | 0 | 0.896 s |
-| Carrito y checkout | 5 | OK | 0 | 0.605 s |
+| Rate limiting de login (equivalente VUL-20) | 1 | OK | 0 | 3.078 s |
+| Panel de administración | 4 | OK | 0 | 2.875 s |
+| Autenticación y control de acceso | 6 | OK | 0 | 2.521 s |
+| Ventas: estado de pedido y panel General | 3 | OK | 0 | 2.196 s |
+| API pública (carta) | 6 | OK | 0 | 0.643 s |
+| Carrito y checkout | 5 | OK | 0 | 0.597 s |
 
 ## npm audit (dependencias de producción)
 
