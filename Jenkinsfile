@@ -389,7 +389,10 @@ pipeline {
                   echo "OWASP Dependency-Check OMITIDO: no se pudo usar la base de CVEs de NVD (código ${resultado}). El filtro obligatorio (npm audit) sí se ejecutó."
                 } else if (resultado != 0) {
                   env.DEPCHECK_RESULT = 'advertencia'
-                  unstable("OWASP Dependency-Check terminó con advertencias/errores (código ${resultado}) — revisar el reporte. No bloquea el despliegue; el filtro obligatorio es npm audit.")
+                  // Informativo: NO se marca el build como inestable (unstable()).
+                  // Queda visible como advertencia en el correo y en la tabla, pero
+                  // el resultado del build lo deciden los controles obligatorios.
+                  echo "OWASP Dependency-Check terminó con advertencias (código ${resultado}) — revisar el reporte. Informativo: no cambia el resultado del build; el filtro obligatorio es npm audit."
                 } else {
                   env.DEPCHECK_RESULT = 'ok'
                 }
@@ -565,7 +568,7 @@ ${reporteMarkdown(false)}
              titulo: 'Análisis de CVE conocidos (OSV-Scanner, sin API key)',
              detalle: env.OSV_RESULT == 'omitida' ? 'Omitido: OSV-Scanner no está disponible o no pudo ejecutarse en esta instancia.' : (alcanzoOsv ? 'Escaneo del package-lock.json contra la base pública osv.dev (avisos de GitHub/npm y CVE). Informativo: incluye dependencias de desarrollo, por eso puede mostrar más hallazgos que npm audit (que solo revisa producción). No bloquea el despliegue.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.'),
              tag: 'OWASP Top 10 2021 — A06 Componentes vulnerables'],
-            [icono: env.DEPCHECK_RESULT == 'omitida' ? '➖' : icono(alcanzoDepcheck, env.DEPCHECK_RESULT == 'ok'),
+            [icono: (env.DEPCHECK_RESULT == 'omitida' || env.DEPCHECK_RESULT == 'no_evaluado') ? '➖' : (env.DEPCHECK_RESULT == 'advertencia' ? '⚠️' : icono(alcanzoDepcheck, env.DEPCHECK_RESULT == 'ok')),
              titulo: 'Análisis de dependencias (OWASP Dependency-Check / MITRE-NVD)',
              detalle: env.DEPCHECK_RESULT == 'omitida' ? 'Omitido: la base de datos de CVEs de NVD no estuvo disponible (error 503 del servicio). No es un hallazgo; el control obligatorio (npm audit) sí se ejecutó.' : alcanzoDepcheck ? 'Base de datos pública de CVEs (NIST/MITRE) contra todas las dependencias del proyecto. Informativo: no bloquea el despliegue por sí solo.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
              tag: 'OWASP Top 10 2021 — A06 Componentes vulnerables'],
