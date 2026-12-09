@@ -51,6 +51,7 @@ def etapasCI(boolean terminado) {
         estado = !terminado ? 'En curso' : (res == 'FAILURE' ? 'FALLÓ' : (res == 'ABORTED' ? 'ABORTADO' : 'OK'))
       }
       if (nombre.startsWith('Seguridad: OWASP') && env.DEPCHECK_RESULT == 'advertencia') { estado = 'Advertencia' }
+      if (nombre.startsWith('Seguridad: OWASP') && env.DEPCHECK_RESULT == 'omitida') { estado = 'Omitida (base de CVEs no disponible)' }
       def nota = nombre.startsWith('Aprobación') ? 'incluye la espera de una persona' : ''
       filas << [nombre: nombre, estado: estado, ms: fin - tiempos[i], nota: nota]
     }
@@ -323,7 +324,17 @@ pipeline {
                 env.DEPCHECK_MEDIUM = sh(script: 'grep -o "\\"severity\\" *: *\\"MEDIUM\\"" dependency-check-report/dependency-check-report.json 2>/dev/null | wc -l || true', returnStdout: true).trim() ?: '0'
                 env.DEPCHECK_LOW = sh(script: 'grep -o "\\"severity\\" *: *\\"LOW\\"" dependency-check-report/dependency-check-report.json 2>/dev/null | wc -l || true', returnStdout: true).trim() ?: '0'
 
-                if (resultado != 0) {
+                // Sin reporte generado = Dependency-Check no pudo ni empezar a
+                // analizar (típico: la base de datos de CVEs de NVD no se pudo
+                // descargar, NVD devolviendo 503). Eso no es un hallazgo ni una
+                // falla del proyecto: la etapa se marca "omitida" y el build
+                // no queda amarillo. Si hay reporte y el código no es 0, sí
+                // hay hallazgos (CVSS >= 9) y se avisa como advertencia.
+                def hayReporte = fileExists('dependency-check-report/dependency-check-report.json')
+                if (resultado != 0 && !hayReporte) {
+                  env.DEPCHECK_RESULT = 'omitida'
+                  echo "OWASP Dependency-Check OMITIDO: no se pudo usar la base de CVEs de NVD (código ${resultado}). El filtro obligatorio (npm audit) sí se ejecutó."
+                } else if (resultado != 0) {
                   env.DEPCHECK_RESULT = 'advertencia'
                   unstable("OWASP Dependency-Check terminó con advertencias/errores (código ${resultado}) — revisar el reporte. No bloquea el despliegue; el filtro obligatorio es npm audit.")
                 } else {
@@ -496,9 +507,9 @@ ${reporteMarkdown(false)}
              titulo: 'Dependencias vulnerables (npm audit)',
              detalle: alcanzoAudit ? 'Librerías de producción (las que realmente se despliegan) contrastadas contra vulnerabilidades conocidas. Este es el filtro obligatorio: si encuentra algo high/critical, bloquea el despliegue.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
              tag: 'ASVS V1 — Gestión de componentes'],
-            [icono: icono(alcanzoDepcheck, env.DEPCHECK_RESULT == 'ok'),
+            [icono: env.DEPCHECK_RESULT == 'omitida' ? '➖' : icono(alcanzoDepcheck, env.DEPCHECK_RESULT == 'ok'),
              titulo: 'Análisis de dependencias (OWASP Dependency-Check / MITRE-NVD)',
-             detalle: alcanzoDepcheck ? 'Base de datos pública de CVEs (NIST/MITRE) contra todas las dependencias del proyecto. Informativo: no bloquea el despliegue por sí solo.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
+             detalle: env.DEPCHECK_RESULT == 'omitida' ? 'Omitido: la base de datos de CVEs de NVD no estuvo disponible (error 503 del servicio). No es un hallazgo; el control obligatorio (npm audit) sí se ejecutó.' : alcanzoDepcheck ? 'Base de datos pública de CVEs (NIST/MITRE) contra todas las dependencias del proyecto. Informativo: no bloquea el despliegue por sí solo.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
              tag: 'OWASP Top 10 2021 — A06 Componentes vulnerables'],
             [icono: icono(alcanzoDeploy, env.DEPLOY_OK == 'true'),
              titulo: 'Despliegue verificado en Producción',
@@ -521,8 +532,8 @@ ${reporteMarkdown(false)}
           def cajaDepcheck
           if (!alcanzoDepcheck) {
             cajaDepcheck = [color: '#57606a', fondo: '#f6f8fa', texto: "Dependencias externas: no se evaluó — el pipeline se detuvo antes de llegar a esta etapa."]
-          } else if (env.DEPCHECK_RESULT == 'advertencia' && totalDepcheck == 0) {
-            cajaDepcheck = [color: '#9a6700', fondo: '#fff8c5', texto: "Dependencias externas: Dependency-Check NO pudo analizar (no logró conectarse a su base de datos de CVEs), así que no hay resultados. Esto no significa 0 vulnerabilidades; el control obligatorio (npm audit) sí se ejecutó. Informativo: no bloquea el despliegue."]
+          } else if (env.DEPCHECK_RESULT == 'omitida') {
+            cajaDepcheck = [color: '#57606a', fondo: '#f6f8fa', texto: "Dependencias externas: análisis OMITIDO porque la base de CVEs de NVD no estuvo disponible. Esto no significa 0 vulnerabilidades; el control obligatorio (npm audit) sí se ejecutó y pasó."]
           } else if (totalDepcheck == 0) {
             cajaDepcheck = [color: '#1a7f37', fondo: '#dafbe1', texto: "Dependencias externas: 0 vulnerabilidad(es) de severidad alta/crítica detectada(s) por Dependency-Check."]
           } else {
