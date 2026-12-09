@@ -168,6 +168,21 @@ pipeline {
           }
         }
 
+        stage('Aprobación manual para Producción') {
+          // Todos los controles automáticos (build, QA, npm audit) ya pasaron.
+          // Jenkins se detiene acá hasta que alguien con acceso al job apruebe
+          // (o rechace) el despliegue desde la pantalla del build. Si nadie
+          // responde en 1 día se aborta, para no dejar el job bloqueado
+          // (disableConcurrentBuilds impide que corra otro build mientras
+          // este espera).
+          steps {
+            timeout(time: 1, unit: 'DAYS') {
+              input message: "¿Desplegar el commit ${env.GIT_COMMIT?.take(7)} a Producción?",
+                    ok: 'Aprobar despliegue'
+            }
+          }
+        }
+
         stage('Despliegue a Producción') {
           // Este Job apunta siempre a la rama carta-digital-nodejs (configurado
           // en la definición del Job, ver create-job.groovy) — no es un job

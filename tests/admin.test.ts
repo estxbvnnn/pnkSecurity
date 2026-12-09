@@ -30,7 +30,7 @@ describe("Panel de administración", () => {
 
     const res = await agent.get("/admin");
     expect(res.status).toBe(200);
-    expect(res.text).toContain("Panel de Administración");
+    expect(res.text).toContain("Panel penka");
   });
 
   it("el admin puede crear una nueva categoría dentro de una carta", async () => {
