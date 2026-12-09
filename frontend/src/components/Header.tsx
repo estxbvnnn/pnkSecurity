@@ -23,7 +23,7 @@ export function Header(): JSX.Element {
           <span className="barra-publica__marca-icono">
             <i className="ti-receipt" />
           </span>
-          Carta Digital - Edicion 2026
+          Carta Digital Penka
         </Link>
 
         <div className="barra-publica__acciones">
