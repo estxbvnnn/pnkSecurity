@@ -8,6 +8,9 @@
  *     -> una linea por suite:  nombre|pruebas|fallidas|omitidas|segundos
  *   node scripts/resumen-ci.js audit audit.json
  *     -> una linea:            criticas|altas|moderadas|bajas
+ *   node scripts/resumen-ci.js osv osv-report.json
+ *     -> una linea:            criticas|altas|moderadas|bajas|sin_clasificar|total
+ *        (avisos unicos de OSV-Scanner; no imprime nada si el JSON no es valido)
  *
  * Si el archivo no existe o no se puede leer, no imprime nada (el pipeline
  * lo trata como "sin datos"; nunca debe romper el build por esto).
@@ -53,6 +56,27 @@ if (modo === "junit") {
   try {
     const v = JSON.parse(contenido).metadata.vulnerabilities;
     console.log([v.critical || 0, v.high || 0, v.moderate || 0, v.low || 0].join("|"));
+  } catch {
+    /* sin datos */
+  }
+} else if (modo === "osv") {
+  try {
+    const d = JSON.parse(contenido);
+    const vistos = new Map();
+    for (const r of d.results || []) {
+      for (const p of r.packages || []) {
+        for (const v of p.vulnerabilities || []) {
+          const sev = String((v.database_specific && v.database_specific.severity) || "").toUpperCase();
+          vistos.set(v.id, sev);
+        }
+      }
+    }
+    const c = { CRITICAL: 0, HIGH: 0, MODERATE: 0, MEDIUM: 0, LOW: 0, OTRA: 0 };
+    for (const sev of vistos.values()) {
+      if (c[sev] !== undefined) c[sev]++;
+      else c.OTRA++;
+    }
+    console.log([c.CRITICAL, c.HIGH, c.MODERATE + c.MEDIUM, c.LOW, c.OTRA, vistos.size].join("|"));
   } catch {
     /* sin datos */
   }

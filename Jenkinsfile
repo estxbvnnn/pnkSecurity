@@ -25,7 +25,7 @@ def fmtDuracion(long ms) {
 def etapasCI(boolean terminado) {
   def todas = [
     'Checkout', 'Instalar dependencias', 'Build', 'QA: pruebas funcionales',
-    'Seguridad: npm audit', 'Seguridad: OWASP Dependency-Check',
+    'Seguridad: npm audit', 'Seguridad: OSV-Scanner', 'Seguridad: OWASP Dependency-Check',
     'Aprobación manual para Producción', 'Despliegue a Producción', 'Registrar build'
   ]
   def nombres = []
@@ -50,6 +50,7 @@ def etapasCI(boolean terminado) {
       if (i == nombres.size() - 1) {
         estado = !terminado ? 'En curso' : (res == 'FAILURE' ? 'FALLÓ' : (res == 'ABORTED' ? 'ABORTADO' : 'OK'))
       }
+      if (nombre.startsWith('Seguridad: OSV') && env.OSV_RESULT == 'omitida') { estado = 'Omitida (OSV-Scanner no disponible)' }
       if (nombre.startsWith('Seguridad: OWASP') && env.DEPCHECK_RESULT == 'advertencia') { estado = 'Advertencia' }
       if (nombre.startsWith('Seguridad: OWASP') && env.DEPCHECK_RESULT == 'omitida') { estado = 'Omitida (base de CVEs no disponible)' }
       def nota = nombre.startsWith('Aprobación') ? 'incluye la espera de una persona' : ''
@@ -102,6 +103,12 @@ def auditCI() {
   return [['Críticas', p[0]], ['Altas', p[1]], ['Moderadas', p[2]], ['Bajas', p[3]]]
 }
 
+def osvCI() {
+  def p = (env.OSV_RESUMEN ?: '').split('\\|')
+  if (p.size() != 6) { return [] }
+  return [['Críticas', p[0]], ['Altas', p[1]], ['Moderadas', p[2]], ['Bajas', p[3]], ['Sin clasificar', p[4]], ['Total de avisos únicos', p[5]]]
+}
+
 def mdTabla(List cabeceras, List filas) {
   def t = '| ' + cabeceras.join(' | ') + ' |\n| ' + cabeceras.collect { '---' }.join(' | ') + ' |\n'
   for (fila in filas) { t += '| ' + fila.join(' | ') + ' |\n' }
@@ -131,6 +138,10 @@ def reporteMarkdown(boolean terminado) {
   if (audit) {
     md += '\n## npm audit (dependencias de producción)\n\n' + mdTabla(['Severidad', 'Cantidad'], audit)
   }
+  def osv = osvCI()
+  if (osv) {
+    md += '\n## OSV-Scanner (CVE/GHSA conocidos; incluye dependencias de desarrollo)\n\n' + mdTabla(['Severidad', 'Cantidad'], osv)
+  }
   return md
 }
 
@@ -150,6 +161,8 @@ def reporteHtml() {
   if (suites) { h += htmlTabla('Pruebas automatizadas (por suite)', ['Suite', 'Pruebas', 'Resultado', 'Omitidas', 'Tiempo'], suites) }
   def audit = auditCI()
   if (audit) { h += htmlTabla('npm audit (dependencias de producción)', ['Severidad', 'Cantidad'], audit) }
+  def osv = osvCI()
+  if (osv) { h += htmlTabla('OSV-Scanner (CVE/GHSA conocidos; incluye dependencias de desarrollo)', ['Severidad', 'Cantidad'], osv) }
   return h
 }
 
@@ -199,6 +212,8 @@ pipeline {
           env.QA_FAILED = '0'
           env.AUDIT_OK = 'false'
           env.DEPCHECK_RESULT = 'no_evaluado'
+          env.OSV_RESULT = 'no_evaluado'
+          env.OSV_RESUMEN = ''
           env.DEPCHECK_CRITICAL = '0'
           env.DEPCHECK_HIGH = '0'
           env.DEPCHECK_MEDIUM = '0'
@@ -281,6 +296,44 @@ pipeline {
               if (rc != 0) {
                 error("Seguridad: npm audit encontró vulnerabilidades high/critical (código ${rc})")
               }
+            }
+          }
+        }
+
+        stage('Seguridad: OSV-Scanner (CVE conocidos, sin API key)') {
+          // Escanea package-lock.json contra la base pública osv.dev (incluye
+          // avisos de GitHub/npm y CVE). No necesita API key. Es informativo y
+          // NUNCA rompe el build: si el binario no está instalado en esta
+          // instancia de Jenkins, o no se pudo ejecutar, la etapa queda
+          // "omitida". Ojo: escanea TODO el lockfile (incluye dependencias de
+          // desarrollo), a diferencia de npm audit --omit=dev.
+          steps {
+            script {
+              marcar('Seguridad: OSV-Scanner')
+              def instalado = sh(script: 'command -v osv-scanner >/dev/null 2>&1', returnStatus: true) == 0
+              if (!instalado) {
+                env.OSV_RESULT = 'omitida'
+                echo 'OSV-Scanner OMITIDO: no está instalado en esta instancia de Jenkins.'
+              } else {
+                sh(script: '''
+                  osv-scanner scan source -L package-lock.json --format json > osv-report.json 2> osv-error.log || true
+                  if ! node -e "JSON.parse(require('fs').readFileSync('osv-report.json','utf8'))" 2>/dev/null; then
+                    osv-scanner --lockfile=package-lock.json --format json > osv-report.json 2>> osv-error.log || true
+                  fi
+                ''', returnStatus: true)
+                env.OSV_RESUMEN = sh(script: 'node scripts/resumen-ci.js osv osv-report.json || true', returnStdout: true).trim()
+                if (env.OSV_RESUMEN) {
+                  env.OSV_RESULT = 'ok'
+                } else {
+                  env.OSV_RESULT = 'omitida'
+                  echo 'OSV-Scanner OMITIDO: no se pudo obtener un reporte válido (ver osv-error.log).'
+                }
+              }
+            }
+          }
+          post {
+            always {
+              archiveArtifacts artifacts: 'osv-report.json,osv-error.log', allowEmptyArchive: true
             }
           }
         }
@@ -490,6 +543,7 @@ ${reporteMarkdown(false)}
           def alcanzoQa = env.BUILD_OK == 'true'
           def alcanzoAudit = env.QA_OK == 'true'
           def alcanzoDepcheck = env.AUDIT_OK == 'true'
+          def alcanzoOsv = env.AUDIT_OK == 'true'
           def alcanzoDeploy = env.AUDIT_OK == 'true'
 
           def icono = { alcanzado, ok -> !alcanzado ? '➖' : (ok ? '✅' : '❌') }
@@ -507,6 +561,10 @@ ${reporteMarkdown(false)}
              titulo: 'Dependencias vulnerables (npm audit)',
              detalle: alcanzoAudit ? 'Librerías de producción (las que realmente se despliegan) contrastadas contra vulnerabilidades conocidas. Este es el filtro obligatorio: si encuentra algo high/critical, bloquea el despliegue.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
              tag: 'ASVS V1 — Gestión de componentes'],
+            [icono: env.OSV_RESULT == 'omitida' ? '➖' : (env.OSV_RESULT == 'ok' ? ((env.OSV_RESUMEN ?: '').endsWith('|0') ? '✅' : '⚠️') : icono(alcanzoOsv, false)),
+             titulo: 'Análisis de CVE conocidos (OSV-Scanner, sin API key)',
+             detalle: env.OSV_RESULT == 'omitida' ? 'Omitido: OSV-Scanner no está disponible o no pudo ejecutarse en esta instancia.' : (alcanzoOsv ? 'Escaneo del package-lock.json contra la base pública osv.dev (avisos de GitHub/npm y CVE). Informativo: incluye dependencias de desarrollo, por eso puede mostrar más hallazgos que npm audit (que solo revisa producción). No bloquea el despliegue.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.'),
+             tag: 'OWASP Top 10 2021 — A06 Componentes vulnerables'],
             [icono: env.DEPCHECK_RESULT == 'omitida' ? '➖' : icono(alcanzoDepcheck, env.DEPCHECK_RESULT == 'ok'),
              titulo: 'Análisis de dependencias (OWASP Dependency-Check / MITRE-NVD)',
              detalle: env.DEPCHECK_RESULT == 'omitida' ? 'Omitido: la base de datos de CVEs de NVD no estuvo disponible (error 503 del servicio). No es un hallazgo; el control obligatorio (npm audit) sí se ejecutó.' : alcanzoDepcheck ? 'Base de datos pública de CVEs (NIST/MITRE) contra todas las dependencias del proyecto. Informativo: no bloquea el despliegue por sí solo.' : 'No se evaluó: el pipeline se detuvo antes de llegar a esta etapa.',
