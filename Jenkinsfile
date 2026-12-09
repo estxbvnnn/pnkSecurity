@@ -1,6 +1,157 @@
 // Pipeline de CI/CD (4ta entrega): Desarrollo -> QA -> filtro de seguridad -> Producción,
 // igual al flujo descrito en clase: "si pasa, automáticamente se despliega a producción;
 // si no, Jenkins rechaza el despliegue y notifica los problemas."
+// ---------------------------------------------------------------------------
+// Ayudantes de reporte: cuánto tardó cada etapa, qué herramientas se usaron y
+// qué resultado dio cada control. Cada etapa llama marcar("<etapa>") al
+// empezar; la duración de una etapa es el tiempo hasta la marca siguiente (la
+// última, hasta que se arma el reporte). Las marcas viven en env.MARCAS
+// porque las funciones de este archivo no ven variables locales del script.
+// ---------------------------------------------------------------------------
+def marcar(String nombre) {
+  env.MARCAS = (env.MARCAS ?: '') + nombre + '=' + new Date().getTime() + ';'
+}
+
+def fmtDuracion(long ms) {
+  if (ms < 1000) { return "${ms} ms" }
+  def s = (ms / 1000) as long
+  def m = (s / 60) as long
+  s = s - (m * 60)
+  return m > 0 ? "${m} min ${s} s" : "${s} s"
+}
+
+// Una fila por etapa del pipeline, en orden: [nombre, estado, ms, nota].
+// ms == null cuando la etapa no llegó a ejecutarse.
+def etapasCI(boolean terminado) {
+  def todas = [
+    'Checkout', 'Instalar dependencias', 'Build', 'QA: pruebas funcionales',
+    'Seguridad: npm audit', 'Seguridad: OWASP Dependency-Check',
+    'Aprobación manual para Producción', 'Despliegue a Producción', 'Registrar build'
+  ]
+  def nombres = []
+  def tiempos = []
+  for (String par : (env.MARCAS ?: '').split(';')) {
+    if (par) {
+      def p = par.split('=')
+      nombres << p[0]
+      tiempos << (p[1] as long)
+    }
+  }
+  def ahora = new Date().getTime()
+  def res = currentBuild.currentResult
+  def filas = []
+  for (String nombre : todas) {
+    def i = nombres.indexOf(nombre)
+    if (i < 0) {
+      filas << [nombre: nombre, estado: 'No ejecutada', ms: null, nota: '']
+    } else {
+      def fin = (i + 1 < nombres.size()) ? tiempos[i + 1] : ahora
+      def estado = 'OK'
+      if (i == nombres.size() - 1) {
+        estado = !terminado ? 'En curso' : (res == 'FAILURE' ? 'FALLÓ' : (res == 'ABORTED' ? 'ABORTADO' : 'OK'))
+      }
+      if (nombre.startsWith('Seguridad: OWASP') && env.DEPCHECK_RESULT == 'advertencia') { estado = 'Advertencia' }
+      def nota = nombre.startsWith('Aprobación') ? 'incluye la espera de una persona' : ''
+      filas << [nombre: nombre, estado: estado, ms: fin - tiempos[i], nota: nota]
+    }
+  }
+  return filas
+}
+
+def totalesCI(def filas) {
+  def total = 0L
+  def espera = 0L
+  for (f in filas) {
+    if (f.ms != null) {
+      total += f.ms
+      if (f.nombre.startsWith('Aprobación')) { espera += f.ms }
+    }
+  }
+  return [total: total, activo: total - espera]
+}
+
+def herramientasCI() {
+  return [
+    ['Node.js', env.V_NODE ?: '—'],
+    ['npm', env.V_NPM ?: '—'],
+    ['Git', env.V_GIT ?: '—'],
+    ['TypeScript (tsc)', env.V_TSC ?: '—'],
+    ['Vite', env.V_VITE ?: '—'],
+    ['Jest', env.V_JEST ?: '—'],
+    ['OWASP Dependency-Check', env.V_DEPCHECK ?: '—'],
+    ['Paquetes instalados (npm ci)', env.V_PAQUETES ?: '—'],
+  ]
+}
+
+def suitesCI() {
+  def filas = []
+  for (String linea : (env.QA_SUITES ?: '').split('\n')) {
+    def p = linea.split('\\|')
+    if (p.size() == 5) {
+      def fallidas = p[2] as int
+      filas << [p[0], p[1], fallidas == 0 ? 'OK' : "${fallidas} fallida(s)", p[3], "${p[4]} s"]
+    }
+  }
+  return filas
+}
+
+def auditCI() {
+  def p = (env.AUDIT_RESUMEN ?: '').split('\\|')
+  if (p.size() != 4) { return [] }
+  return [['Críticas', p[0]], ['Altas', p[1]], ['Moderadas', p[2]], ['Bajas', p[3]]]
+}
+
+def mdTabla(List cabeceras, List filas) {
+  def t = '| ' + cabeceras.join(' | ') + ' |\n| ' + cabeceras.collect { '---' }.join(' | ') + ' |\n'
+  for (fila in filas) { t += '| ' + fila.join(' | ') + ' |\n' }
+  return t
+}
+
+def filasTiempos(boolean terminado) {
+  def datos = etapasCI(terminado)
+  def filas = []
+  for (f in datos) {
+    filas << [f.nombre, f.estado, f.ms == null ? '—' : fmtDuracion(f.ms), f.nota]
+  }
+  def tot = totalesCI(datos)
+  filas << ['Total del build', '', fmtDuracion(tot.total), "sin la espera de aprobación: ${fmtDuracion(tot.activo)}"]
+  return filas
+}
+
+// Todas las tablas en Markdown (consola de Jenkins y docs/evidencia/ultimo-build.md).
+def reporteMarkdown(boolean terminado) {
+  def md = '## Tiempo por etapa\n\n' + mdTabla(['Etapa', 'Estado', 'Duración', 'Nota'], filasTiempos(terminado))
+  md += '\n## Herramientas utilizadas\n\n' + mdTabla(['Herramienta', 'Versión'], herramientasCI())
+  def suites = suitesCI()
+  if (suites) {
+    md += '\n## Pruebas automatizadas (por suite)\n\n' + mdTabla(['Suite', 'Pruebas', 'Resultado', 'Omitidas', 'Tiempo'], suites)
+  }
+  def audit = auditCI()
+  if (audit) {
+    md += '\n## npm audit (dependencias de producción)\n\n' + mdTabla(['Severidad', 'Cantidad'], audit)
+  }
+  return md
+}
+
+def htmlTabla(String titulo, List cabeceras, List filas) {
+  def th = cabeceras.collect { "<th style=\"text-align:left; padding:6px 8px; color:#8b949e; font-size:12px;\">${it}</th>" }.join('')
+  def trs = filas.collect { fila ->
+    '<tr>' + fila.collect { "<td style=\"padding:6px 8px; color:#c9d1d9; font-size:13px; border-top:1px solid #30363d;\">${it}</td>" }.join('') + '</tr>'
+  }.join('')
+  return """<div style="color:#c9d1d9; font-size:15px; font-weight:bold; margin:20px 0 8px 0;">${titulo}</div>
+<table style="width:100%; border-collapse: collapse;"><tr>${th}</tr>${trs}</table>"""
+}
+
+def reporteHtml() {
+  def h = htmlTabla('Tiempo por etapa', ['Etapa', 'Estado', 'Duración', 'Nota'], filasTiempos(true))
+  h += htmlTabla('Herramientas utilizadas', ['Herramienta', 'Versión'], herramientasCI())
+  def suites = suitesCI()
+  if (suites) { h += htmlTabla('Pruebas automatizadas (por suite)', ['Suite', 'Pruebas', 'Resultado', 'Omitidas', 'Tiempo'], suites) }
+  def audit = auditCI()
+  if (audit) { h += htmlTabla('npm audit (dependencias de producción)', ['Severidad', 'Cantidad'], audit) }
+  return h
+}
+
 pipeline {
   agent any
 
@@ -16,8 +167,15 @@ pipeline {
   stages {
     stage('Checkout') {
       steps {
+        script { marcar('Checkout') }
         checkout scm
         script {
+          // Versiones de lo que se usa en este build (tabla del correo/registro).
+          env.V_NODE = sh(script: 'node -v || true', returnStdout: true).trim()
+          env.V_NPM = sh(script: 'npm -v || true', returnStdout: true).trim()
+          env.V_GIT = sh(script: "git --version | awk '{print \$3}' || true", returnStdout: true).trim()
+          env.V_DEPCHECK = sh(script: 'basename "$DEPENDENCY_CHECK_HOME" | sed "s/dependency-check-//"', returnStdout: true).trim()
+
           // El pipeline commitea de vuelta un registro del build al final
           // (ver etapa "Registrar build"). Ese commit automático (prefijo
           // "ci:") no debe volver a disparar el pipeline entero -- si no,
@@ -56,12 +214,20 @@ pipeline {
       stages {
         stage('Instalar dependencias') {
           steps {
+            script { marcar('Instalar dependencias') }
             sh 'npm ci'
+            script {
+              env.V_TSC = sh(script: 'npx --no-install tsc -v || true', returnStdout: true).trim()
+              env.V_VITE = sh(script: 'npx --no-install vite --version || true', returnStdout: true).trim()
+              env.V_JEST = sh(script: 'npx --no-install jest --version || true', returnStdout: true).trim()
+              env.V_PAQUETES = sh(script: "node -p \"Object.keys(require('./package-lock.json').packages).length - 1\" || true", returnStdout: true).trim()
+            }
           }
         }
 
         stage('Build') {
           steps {
+            script { marcar('Build') }
             sh 'npm run build'
             script { env.BUILD_OK = 'true' }
           }
@@ -70,6 +236,7 @@ pipeline {
         stage('QA: pruebas funcionales') {
           steps {
             script {
+              marcar('QA: pruebas funcionales')
               def rc = sh(script: 'npm test', returnStatus: true)
               // jest-junit escribe el conteo agregado en el tag raiz
               // <testsuites tests="N" failures="M" ...> -- la primera
@@ -82,6 +249,7 @@ pipeline {
                 script: "grep -oE 'failures=\"[0-9]+\"' test-results/junit.xml 2>/dev/null | head -1 | grep -oE '[0-9]+' || true",
                 returnStdout: true
               ).trim() ?: '0'
+              env.QA_SUITES = sh(script: 'node scripts/resumen-ci.js junit test-results/junit.xml || true', returnStdout: true).trim()
               env.QA_OK = (rc == 0) ? 'true' : 'false'
               if (rc != 0) {
                 error("QA: pruebas funcionales falló (código ${rc})")
@@ -105,7 +273,9 @@ pipeline {
             script {
               // Solo dependencias de producción: lo que realmente se despliega.
               // audit-level=high -> build falla si hay algo "high" o "critical".
+              marcar('Seguridad: npm audit')
               def rc = sh(script: 'npm audit --omit=dev --audit-level=high', returnStatus: true)
+              env.AUDIT_RESUMEN = sh(script: 'npm audit --omit=dev --json > audit.json 2>/dev/null || true; node scripts/resumen-ci.js audit audit.json || true', returnStdout: true).trim()
               env.AUDIT_OK = (rc == 0) ? 'true' : 'false'
               if (rc != 0) {
                 error("Seguridad: npm audit encontró vulnerabilidades high/critical (código ${rc})")
@@ -116,6 +286,7 @@ pipeline {
 
         stage('Seguridad: OWASP Dependency-Check (MITRE/NVD)') {
           steps {
+            script { marcar('Seguridad: OWASP Dependency-Check') }
             withCredentials([string(credentialsId: 'nvd-api-key', variable: 'NVD_API_KEY')]) {
               // No bloquea el pipeline si falla (ver post/unstable abajo): el
               // filtro real es npm audit. Esta etapa deja el reporte real de
@@ -176,6 +347,7 @@ pipeline {
           // (disableConcurrentBuilds impide que corra otro build mientras
           // este espera).
           steps {
+            script { marcar('Aprobación manual para Producción') }
             timeout(time: 1, unit: 'DAYS') {
               input message: "¿Desplegar el commit ${env.GIT_COMMIT?.take(7)} a Producción?",
                     ok: 'Aprobar despliegue'
@@ -203,6 +375,7 @@ pipeline {
           // hay que refrescarlas cuando vencen), rds-db-host, rds-db-password
           // y carta-session-secret.
           steps {
+            script { marcar('Despliegue a Producción') }
             sshagent(credentials: ['prod-server-ssh']) {
               withCredentials([
                 string(credentialsId: 'aws-access-key-id', variable: 'AWS_ACCESS_KEY_ID'),
@@ -234,20 +407,26 @@ pipeline {
           // El mensaje "ci: ..." es lo que la etapa "Checkout" detecta para
           // no volver a disparar el pipeline entero con este mismo commit.
           steps {
+            script {
+              marcar('Registrar build')
+              def fecha = sh(script: 'date -u +%Y-%m-%dT%H:%M:%SZ', returnStdout: true).trim()
+              writeFile file: 'docs/evidencia/ultimo-build.md', text: """# Último build de Jenkins
+
+- **Build:** #${env.BUILD_NUMBER}
+- **Commit construido:** ${env.GIT_COMMIT}
+- **Fecha (UTC):** ${fecha}
+- **Job:** ${env.JOB_NAME}
+- **URL del build:** ${env.BUILD_URL}
+
+${reporteMarkdown(false)}
+(El tiempo de esta última etapa y el total se cierran al terminar el build; el detalle completo está en el correo y en la consola de Jenkins.)
+"""
+            }
             withCredentials([usernamePassword(credentialsId: 'github-push-token', usernameVariable: 'GIT_USER', passwordVariable: 'GIT_TOKEN')]) {
               sh '''
                 git config user.email "jenkins@carta-digital.local"
                 git config user.name "Jenkins CI"
                 mkdir -p docs/evidencia
-                cat > docs/evidencia/ultimo-build.md <<REPORTE
-# Último build de Jenkins
-
-- **Build:** #${BUILD_NUMBER}
-- **Commit construido:** ${GIT_COMMIT}
-- **Fecha (UTC):** $(date -u +"%Y-%m-%dT%H:%M:%SZ")
-- **Job:** ${JOB_NAME}
-- **URL del build:** ${BUILD_URL}
-REPORTE
                 git add docs/evidencia/ultimo-build.md
                 git commit -m "ci: registrar build #${BUILD_NUMBER} (commit ${GIT_COMMIT})" || echo "Nada que commitear (sin cambios)"
                 git push "https://${GIT_USER}:${GIT_TOKEN}@github.com/estxbvnnn/pnkSecurity.git" HEAD:carta-digital-nodejs \
@@ -276,6 +455,12 @@ REPORTE
         // propio commit de "Registrar build" (ver etapa Checkout).
         if (env.ES_COMMIT_CI != 'true') {
           def resultado = currentBuild.currentResult
+
+          // Tablas de tiempos / herramientas / pruebas: en la consola de
+          // Jenkins (Console Output) y, más abajo, en el correo.
+          def reporteMd = reporteMarkdown(true)
+          echo "==================== REPORTE DEL BUILD ====================\n${reporteMd}"
+          def tablasExtra = reporteHtml()
 
           def insignia = [
             SUCCESS : [color: '#1a7f37', fondo: '#dafbe1', texto: 'TODO OK'],
@@ -388,6 +573,8 @@ REPORTE
         parte de la evaluación de la asignatura Desarrollo Seguro (CI3064).
       </div>
     </div>
+
+    ${tablasExtra}
 
     <div style="color:#c9d1d9; font-size:15px; font-weight:bold; margin:20px 0 8px 0;">Detalle técnico</div>
     <table style="width:100%; border-collapse: collapse; font-size:13px; font-family: 'SFMono-Regular', Consolas, monospace;">
