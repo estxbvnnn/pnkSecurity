@@ -419,12 +419,12 @@ pipeline {
           steps {
             script {
               marcar('Registrar build')
-              def fecha = sh(script: 'date -u +%Y-%m-%dT%H:%M:%SZ', returnStdout: true).trim()
+              def fecha = sh(script: "TZ=America/Santiago date '+%d-%m-%Y %H:%M:%S'", returnStdout: true).trim()
               writeFile file: 'docs/evidencia/ultimo-build.md', text: """# Último build de Jenkins
 
 - **Build:** #${env.BUILD_NUMBER}
 - **Commit construido:** ${env.GIT_COMMIT}
-- **Fecha (UTC):** ${fecha}
+- **Fecha (hora de Chile):** ${fecha}
 - **Job:** ${env.JOB_NAME}
 - **URL del build:** ${env.BUILD_URL}
 
@@ -541,7 +541,7 @@ ${reporteMarkdown(false)}
           }
 
           def commitCorto = env.GIT_COMMIT ? env.GIT_COMMIT.take(7) : 'desconocido'
-          def fecha = sh(script: "date -u '+%d de %B de %Y, %H:%M UTC'", returnStdout: true).trim()
+          def fecha = sh(script: "TZ=America/Santiago date '+%d-%m-%Y, %H:%M (hora de Chile)'", returnStdout: true).trim()
 
           mail to: 'estebanardiles333@gmail.com',
                mimeType: 'text/html',
